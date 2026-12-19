@@ -44,9 +44,11 @@ struct LiveView: View {
                                         Button {
                                             let idx = min(sourceIndex[ch.id] ?? 0, max(ch.urls.count - 1, 0))
                                             let rotated = Array(ch.urls[idx...]) + Array(ch.urls[..<idx])
-                                            playing = PlayingItem(
+                                            var it = PlayingItem(
                                                 title: ch.name,
                                                 candidates: rotated.enumerated().map { (label: "源\($0.offset + 1)", url: $0.element) })
+                                            it.isLive = true
+                                            playing = it
                                         } label: {
                                             HStack {
                                                 Image(systemName: "tv").foregroundColor(.white)

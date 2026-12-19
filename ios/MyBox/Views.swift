@@ -1,6 +1,7 @@
 import SwiftUI
 import AVKit
 import UIKit
+import KSPlayer
 
 struct PosterCard: View {
     let vod: Vod
@@ -71,6 +72,8 @@ struct PlayingItem: Identifiable {
     var episodeIndex: Int = 0
     var excludeSiteKey: String = ""
     var fallbackSites: [Site] = []
+    /// 直播直走 FFmpeg 内核（国内源多 MP2 音频，AVPlayer 解不了）；点播先系统内核、失败切 FFmpeg
+    var isLive: Bool = false
     var id: String { title + (candidates.first?.url ?? "") }
     init(title: String, url: String) {
         self.title = title
@@ -91,30 +94,23 @@ struct PlayerScreen: View {
     @State private var switching = false
     @State private var extra: [(label: String, url: String)] = []
     @State private var triedFallback = false
+    /// 当前线路已切到 FFmpeg 内核的下标（点播兜底）；直播恒走 FFmpeg
+    @State private var ksIndex: Int?
     private var all: [(label: String, url: String)] { item.candidates + extra }
+    private var useKS: Bool { item.isLive || ksIndex == index }
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             if let cand = all[safe: index] {
-                PlayerView(url: cand.url) { err in
-                    guard !switching else { return }
-                    if index + 1 < all.count {
-                        switching = true
-                        errorText = "「\(cand.label)」播放失败（\(err)），自动切下一线路…"
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-                            index += 1
-                            switching = false
-                        }
-                    } else if !triedFallback, !item.vodName.isEmpty {
-                        triedFallback = true
-                        errorText = "本线路失败，正在其他站找可播线路…"
-                        Task { await loadFallback(lastError: err, label: cand.label, url: cand.url) }
+                Group {
+                    if useKS {
+                        KSPlayerView(url: cand.url) { err in handleError(err, cand: cand) }
                     } else {
-                        errorText = "播放失败：\(err)\n线路：\(cand.label)\n地址：\(cand.url)"
+                        PlayerView(url: cand.url) { err in handleError(err, cand: cand) }
                     }
                 }
-                .id(index)
+                .id("\(index)-\(useKS)")
                 .ignoresSafeArea()
             }
             VStack {
@@ -127,6 +123,7 @@ struct PlayerScreen: View {
                     if all.count > 1 {
                         Button("换线路 \(index + 1)/\(all.count)") {
                             errorText = nil
+                            ksIndex = nil
                             index = (index + 1) % all.count
                         }
                         .font(.subheadline.weight(.medium)).foregroundColor(.white)
@@ -145,6 +142,34 @@ struct PlayerScreen: View {
                         .padding(.horizontal, 20).padding(.bottom, 40)
                 }
             }
+        }
+    }
+
+    private func handleError(_ err: String, cand: (label: String, url: String)) {
+        guard !switching else { return }
+        // 点播系统内核失败：先同线路切 FFmpeg 内核（MP2/特殊编码），再考虑换线路
+        if !useKS {
+            ksIndex = index
+            errorText = "系统内核播放失败，切换兼容内核…"
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                if ksIndex == index { errorText = nil }
+            }
+            return
+        }
+        if index + 1 < all.count {
+            switching = true
+            errorText = "「\(cand.label)」播放失败（\(err)），自动切下一线路…"
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                ksIndex = nil
+                index += 1
+                switching = false
+            }
+        } else if !triedFallback, !item.vodName.isEmpty {
+            triedFallback = true
+            errorText = "本线路失败，正在其他站找可播线路…"
+            Task { await loadFallback(lastError: err, label: cand.label, url: cand.url) }
+        } else {
+            errorText = "播放失败：\(err)\n线路：\(cand.label)\n地址：\(cand.url)"
         }
     }
 }
@@ -168,6 +193,7 @@ extension PlayerScreen {
         } else {
             extra = found
             errorText = "已找到其他站线路，自动切换…"
+            ksIndex = nil
             index += 1
         }
     }
@@ -255,6 +281,69 @@ struct PlayerView: UIViewControllerRepresentable {
             timeout?.cancel()
             if let failObs { NotificationCenter.default.removeObserver(failObs) }
         }
+    }
+}
+
+/// FFmpeg 内核播放（KSPlayer/KSMEPlayer）：解 MP2 等 AVPlayer 不支持的音频，直播直走此内核。
+/// 界面沿用播放页自有覆盖层（关闭/换线路/错误提示），点按画面暂停/继续。
+struct KSPlayerView: View {
+    let url: String
+    var onError: (String) -> Void = { _ in }
+    @StateObject private var coordinator = KSVideoPlayer.Coordinator()
+    @State private var reported = false
+    @State private var ready = false
+    @State private var paused = false
+
+    var body: some View {
+        ZStack {
+            Color.black
+            if let u = PlayerView.normalizedURL(url) {
+                KSVideoPlayer(coordinator: coordinator, url: u, options: Self.makeOptions(for: u))
+                    .onStateChanged { _, state in
+                        if state == .readyToPlay || state == .bufferFinished {
+                            ready = true
+                        } else if state == .error {
+                            report("兼容内核加载失败")
+                        }
+                    }
+                    .onFinish { _, error in
+                        if let error { report(error.localizedDescription) }
+                    }
+            }
+            if paused {
+                Image(systemName: "play.circle.fill")
+                    .font(.system(size: 64)).foregroundColor(.white.opacity(0.85))
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if paused { coordinator.playerLayer?.play() } else { coordinator.playerLayer?.pause() }
+            paused.toggle()
+        }
+        .task {
+            if PlayerView.normalizedURL(url) == nil { report("地址无效"); return }
+            try? await Task.sleep(nanoseconds: 25_000_000_000)
+            if !ready { report("加载超时（源站无响应或被拦截）") }
+        }
+        .onDisappear { coordinator.resetPlayer() }
+    }
+
+    private func report(_ msg: String) {
+        guard !reported else { return }
+        reported = true
+        onError(msg)
+    }
+
+    private static func makeOptions(for u: URL) -> KSOptions {
+        // 强制 FFmpeg 内核优先（MP2 必须），不回落 AVPlayer
+        KSOptions.firstPlayerType = KSMEPlayer.self
+        KSOptions.secondPlayerType = nil
+        let options = KSOptions()
+        options.appendHeader([
+            "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+            "Referer": "\(u.scheme ?? "https")://\(u.host ?? "")/",
+        ])
+        return options
     }
 }
 
