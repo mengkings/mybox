@@ -1,5 +1,6 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import java.io.File
 import java.util.zip.ZipFile
 
 val isMyBoxTvBuild = providers.gradleProperty("MYBOX_TV_BUILD").map(String::toBoolean).getOrElse(false)
@@ -243,7 +244,7 @@ val generateLegacyOverrideLibrary by tasks.registering {
     doLast {
         val packages = sortedSetOf<String>()
         val packageRegex = Regex("""package\s*=\s*"([^"]+)"""")
-        fun scanAar(file: java.io.File) {
+        fun scanAar(file: File) {
             runCatching {
                 ZipFile(file).use { zip ->
                     val entry = zip.getEntry("AndroidManifest.xml") ?: return@use
@@ -274,7 +275,7 @@ val generateLegacyOverrideLibrary by tasks.registering {
         // Supplement from the Gradle cache: every AAR actually downloaded for
         // this build. Extra package names in overrideLibrary are harmless,
         // missing ones fail manifest merger, so completeness wins.
-        val gradleCache = java.io.File(gradle.gradleUserHomeDir, "caches/modules-2/files-2.1")
+        val gradleCache = File(gradle.gradleUserHomeDir, "caches/modules-2/files-2.1")
         if (gradleCache.isDirectory) {
             gradleCache.walkTopDown()
                 .filter { it.isFile && it.extension == "aar" }
