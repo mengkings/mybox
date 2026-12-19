@@ -1,0 +1,157 @@
+import Foundation
+
+struct TVBoxConfig: Decodable {
+    var sites: [Site] = []
+    var lives: [LiveSource] = []
+    enum CodingKeys: String, CodingKey { case sites, lives }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sites = (try? c.decode([Site].self, forKey: .sites)) ?? []
+        lives = (try? c.decode([LiveSource].self, forKey: .lives)) ?? []
+    }
+}
+
+struct Site: Decodable, Identifiable, Hashable {
+    var key: String
+    var name: String
+    var type: Int
+    var api: String
+    var id: String { key }
+    /// iOS 只支持采集站 type 0/1；type 3 爬虫站不支持
+    var supported: Bool { type == 0 || type == 1 }
+    var cleanName: String {
+        name.replacingOccurrences(of: "┃", with: " ").trimmingCharacters(in: .whitespaces)
+    }
+    /// 规范化采集接口地址：去 query、去 /at/xml 等后缀
+    var apiBase: String {
+        var s = api.trimmingCharacters(in: .whitespaces)
+        if let q = s.firstIndex(of: "?") { s = String(s[..<q]) }
+        for suf in ["/at/xml", "/at/josn", "/at/json"] where s.hasSuffix(suf) {
+            s = String(s.dropLast(suf.count))
+        }
+        return s
+    }
+    enum CodingKeys: String, CodingKey { case key, name, type, api }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        key = (try? c.decode(String.self, forKey: .key)) ?? UUID().uuidString
+        name = (try? c.decode(String.self, forKey: .name)) ?? key
+        type = (try? c.decode(Int.self, forKey: .type)) ?? 3
+        api = (try? c.decode(String.self, forKey: .api)) ?? ""
+    }
+}
+
+struct LiveSource: Decodable, Identifiable, Hashable {
+    var name: String
+    var url: String
+    var id: String { url }
+    enum CodingKeys: String, CodingKey { case name, url }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = (try? c.decode(String.self, forKey: .name)) ?? "直播"
+        url = (try? c.decode(String.self, forKey: .url)) ?? ""
+    }
+}
+
+struct VodCategory: Decodable, Identifiable, Hashable {
+    var typeId: String
+    var typeName: String
+    var id: String { typeId }
+    enum CodingKeys: String, CodingKey { case type_id, type_name }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        if let v = try? c.decode(Int.self, forKey: .type_id) { typeId = String(v) }
+        else { typeId = (try? c.decode(String.self, forKey: .type_id)) ?? "" }
+        typeName = (try? c.decode(String.self, forKey: .type_name)) ?? ""
+    }
+}
+
+struct Vod: Decodable, Identifiable, Hashable {
+    var vodId: String
+    var vodName: String
+    var vodPic: String
+    var vodRemarks: String
+    var vodYear: String
+    var vodArea: String
+    var typeName: String
+    var vodContent: String
+    var vodActor: String
+    var vodDirector: String
+    var vodPlayFrom: String
+    var vodPlayUrl: String
+    var id: String { vodId }
+    enum CodingKeys: String, CodingKey {
+        case vod_id, vod_name, vod_pic, vod_remarks, vod_year, vod_area
+        case type_name, vod_content, vod_actor, vod_director, vod_play_from, vod_play_url
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        if let v = try? c.decode(Int.self, forKey: .vod_id) { vodId = String(v) }
+        else { vodId = (try? c.decode(String.self, forKey: .vod_id)) ?? UUID().uuidString }
+        vodName = (try? c.decode(String.self, forKey: .vod_name)) ?? ""
+        vodPic = (try? c.decode(String.self, forKey: .vod_pic)) ?? ""
+        vodRemarks = (try? c.decode(String.self, forKey: .vod_remarks)) ?? ""
+        if let v = try? c.decode(Int.self, forKey: .vod_year) { vodYear = String(v) }
+        else { vodYear = (try? c.decode(String.self, forKey: .vod_year)) ?? "" }
+        vodArea = (try? c.decode(String.self, forKey: .vod_area)) ?? ""
+        typeName = (try? c.decode(String.self, forKey: .type_name)) ?? ""
+        vodContent = (try? c.decode(String.self, forKey: .vod_content)) ?? ""
+        vodActor = (try? c.decode(String.self, forKey: .vod_actor)) ?? ""
+        vodDirector = (try? c.decode(String.self, forKey: .vod_director)) ?? ""
+        vodPlayFrom = (try? c.decode(String.self, forKey: .vod_play_from)) ?? ""
+        vodPlayUrl = (try? c.decode(String.self, forKey: .vod_play_url)) ?? ""
+    }
+    var cleanContent: String {
+        vodContent
+            .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    /// 线路名 -> 集列表
+    var lines: [(name: String, episodes: [Episode])] {
+        let froms = vodPlayFrom.components(separatedBy: "$$$")
+        let groups = vodPlayUrl.components(separatedBy: "$$$")
+        return groups.enumerated().map { i, g in
+            let eps = g.components(separatedBy: "#").compactMap { part -> Episode? in
+                let kv = part.components(separatedBy: "$")
+                guard kv.count >= 2, kv[1].hasPrefix("http") else { return nil }
+                return Episode(name: kv[0].isEmpty ? "播放" : kv[0], url: kv[1])
+            }
+            return (name: i < froms.count && !froms[i].isEmpty ? froms[i] : "线路\(i + 1)", episodes: eps)
+        }.filter { !$0.episodes.isEmpty }
+    }
+}
+
+struct Episode: Identifiable, Hashable {
+    var name: String
+    var url: String
+    var id: String { url + name }
+}
+
+struct CMSResponse: Decodable {
+    var list: [Vod] = []
+    var `class`: [VodCategory] = []
+    enum CodingKeys: String, CodingKey { case list, `class` }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        list = (try? c.decode([Vod].self, forKey: .list)) ?? []
+        `class` = (try? c.decode([VodCategory].self, forKey: .class)) ?? []
+    }
+}
+
+struct LiveChannel: Identifiable, Hashable {
+    var group: String
+    var name: String
+    var urls: [String]
+    var id: String { group + name }
+}
+
+struct SavedItem: Codable, Identifiable, Hashable {
+    var siteKey: String
+    var siteName: String
+    var vodId: String
+    var vodName: String
+    var vodPic: String
+    var remarks: String
+    var date: Date
+    var id: String { siteKey + vodId }
+}
