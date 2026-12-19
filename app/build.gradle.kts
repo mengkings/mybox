@@ -1,6 +1,7 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
-val isMyBoxTvBuild = providers.gradleProperty("MYBOX_TV_BUILD").map(String::toBoolean).getOrElse(false)
+// Phone branch: TV mode forced off (MainActivity, portrait, leanback not required).
+val isMyBoxTvBuild = false
 val myBoxAbi = providers.gradleProperty("MYBOX_ABI").orNull ?: if (isMyBoxTvBuild) "armeabi-v7a" else "arm64-v8a"
 
 plugins {
@@ -166,7 +167,7 @@ dependencies {
     }
     // MMKV 2.x intentionally drops 32-bit support. Keep phone builds on 2.x;
     // the dedicated TV armeabi-v7a build must use the 1.3.x LTS line.
-    if (isMyBoxTvBuild && myBoxAbi == "armeabi-v7a") {
+    if (myBoxAbi == "armeabi-v7a") {
         implementation("com.tencent:mmkv:1.3.14")
     } else {
         implementation(libs.mmkv)
