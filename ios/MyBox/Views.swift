@@ -59,6 +59,11 @@ struct RankedPosterCard: View {
 struct PlayingItem: Identifiable {
     let title: String
     var candidates: [(label: String, url: String)]
+    var vodName: String = ""
+    var episodeName: String = ""
+    var episodeIndex: Int = 0
+    var excludeSiteKey: String = ""
+    var fallbackSites: [Site] = []
     var id: String { title + (candidates.first?.url ?? "") }
     init(title: String, url: String) {
         self.title = title
@@ -77,20 +82,27 @@ struct PlayerScreen: View {
     @State private var index = 0
     @State private var errorText: String?
     @State private var switching = false
+    @State private var extra: [(label: String, url: String)] = []
+    @State private var triedFallback = false
+    private var all: [(label: String, url: String)] { item.candidates + extra }
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            if let cand = item.candidates[safe: index] {
+            if let cand = all[safe: index] {
                 PlayerView(url: cand.url) { err in
                     guard !switching else { return }
-                    if index + 1 < item.candidates.count {
+                    if index + 1 < all.count {
                         switching = true
                         errorText = "「\(cand.label)」播放失败（\(err)），自动切下一线路…"
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
                             index += 1
                             switching = false
                         }
+                    } else if !triedFallback, !item.vodName.isEmpty {
+                        triedFallback = true
+                        errorText = "本线路失败，正在其他站找可播线路…"
+                        Task { await loadFallback(lastError: err, label: cand.label, url: cand.url) }
                     } else {
                         errorText = "播放失败：\(err)\n线路：\(cand.label)\n地址：\(cand.url)"
                     }
@@ -105,10 +117,10 @@ struct PlayerScreen: View {
                             .font(.title).foregroundColor(.white.opacity(0.9))
                     }
                     Spacer()
-                    if item.candidates.count > 1 {
-                        Button("换线路 \(index + 1)/\(item.candidates.count)") {
+                    if all.count > 1 {
+                        Button("换线路 \(index + 1)/\(all.count)") {
                             errorText = nil
-                            index = (index + 1) % item.candidates.count
+                            index = (index + 1) % all.count
                         }
                         .font(.subheadline.weight(.medium)).foregroundColor(.white)
                         .padding(.horizontal, 14).padding(.vertical, 8)
@@ -126,6 +138,30 @@ struct PlayerScreen: View {
                         .padding(.horizontal, 20).padding(.bottom, 40)
                 }
             }
+        }
+    }
+}
+
+extension PlayerScreen {
+    /// 跨站兜底：同片名搜其他采集站，取可播线路追加
+    @MainActor func loadFallback(lastError: String, label: String, url: String) async {
+        var found: [(label: String, url: String)] = []
+        for site in item.fallbackSites where site.key != item.excludeSiteKey {
+            if found.count >= 6 { break }
+            guard let hits = try? await API.search(site: site, keyword: item.vodName),
+                  let hit = hits.first(where: { $0.vodName == item.vodName }) ?? hits.first,
+                  let det = try? await API.detail(site: site, vodId: hit.vodId) else { continue }
+            for c in det.candidates(episodeName: item.episodeName, episodeIndex: item.episodeIndex)
+            where !c.url.contains("/share/") && !all.contains(where: { $0.url == c.url }) {
+                found.append((label: "\(site.cleanName)·\(c.label)", url: c.url))
+            }
+        }
+        if found.isEmpty {
+            errorText = "播放失败：\(lastError)\n线路：\(label)\n地址：\(url)\n其他站也未找到可播线路"
+        } else {
+            extra = found
+            errorText = "已找到其他站线路，自动切换…"
+            index += 1
         }
     }
 }
@@ -277,9 +313,7 @@ struct DetailView: View {
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 78), spacing: 10)], spacing: 10) {
                                 ForEach(Array(line.episodes.enumerated()), id: \.offset) { epIndex, ep in
                                     Button(ep.name) {
-                                        playing = PlayingItem(
-                                            title: "\(vod.vodName) \(ep.name)",
-                                            candidates: vod.candidates(episodeName: ep.name, episodeIndex: epIndex))
+                                        playing = makeItem(vod, name: ep.name, idx: epIndex)
                                     }
                                     .font(.subheadline).lineLimit(1)
                                     .frame(maxWidth: .infinity).padding(.vertical, 11)
@@ -311,8 +345,7 @@ struct DetailView: View {
                 if let vod {
                     store.addHistory(vod.saved(site: site))
                     if autoplay, let first = vod.firstPlayable {
-                        playing = PlayingItem(title: vod.vodName,
-                                              candidates: vod.candidates(episodeName: first.name, episodeIndex: first.index))
+                        playing = makeItem(vod, name: first.name, idx: first.index)
                     }
                 }
             } catch {
@@ -320,6 +353,23 @@ struct DetailView: View {
             }
             loading = false
         }
+    }
+
+    private func makeItem(_ vod: Vod, name: String, idx: Int) -> PlayingItem {
+        // 分享页改走云转换 /parse 提取 m3u8，不直接播
+        let origin = URL(string: store.configURL).flatMap { u in
+            u.scheme.map { "\($0)://\(u.host ?? "")" } } ?? ""
+        let cands = vod.candidates(episodeName: name, episodeIndex: idx).map { c -> (label: String, url: String) in
+            if c.url.contains("/share/"), origin.contains("workers.dev"),
+               let enc = c.url.addingPercentEncoding(withAllowedCharacters: .alphanumerics) {
+                return (label: c.label, url: "\(origin)/parse?url=\(enc)")
+            }
+            return c
+        }
+        var it = PlayingItem(title: "\(vod.vodName) \(name)", candidates: cands)
+        it.vodName = vod.vodName; it.episodeName = name; it.episodeIndex = idx
+        it.excludeSiteKey = site.key; it.fallbackSites = store.supportedSites
+        return it
     }
 
     private func hero(_ vod: Vod) -> some View {
@@ -352,8 +402,7 @@ struct DetailView: View {
                 HStack(spacing: 12) {
                     if let first = vod.firstPlayable {
                         Button {
-                            playing = PlayingItem(title: vod.vodName,
-                                                  candidates: vod.candidates(episodeName: first.name, episodeIndex: first.index))
+                            playing = makeItem(vod, name: first.name, idx: first.index)
                         } label: {
                             Label("播放", systemImage: "play.fill")
                                 .font(.headline).foregroundColor(.black)

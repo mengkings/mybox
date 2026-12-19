@@ -43,13 +43,10 @@ final class Store: ObservableObject {
         do {
             config = try await API.loadConfig(configURL)
             // 一次性迁移：旧默认站（电影天堂/天涯，CDN 常拦截）换到验通的百度采集
-            if !UserDefaults.standard.bool(forKey: "playFixV1") {
-                UserDefaults.standard.set(true, forKey: "playFixV1")
-                if let cur = supportedSites.first(where: { $0.key == siteKey }),
-                   cur.name.contains("电影天堂") || cur.name.contains("天涯"),
-                   let good = supportedSites.first {
-                    siteKey = good.key
-                }
+            if !UserDefaults.standard.bool(forKey: "playFixV2") {
+                UserDefaults.standard.set(true, forKey: "playFixV2")
+                // 默认站强制切验通站（百度等）；荐片云转换分享页线路多，不作默认
+                if let good = supportedSites.first { siteKey = good.key }
             }
             if currentSite == nil, let first = supportedSites.first { siteKey = first.key }
         } catch {

@@ -154,7 +154,10 @@ extension Vod {
                 out.append((line.name, ep.url, ep.playScore))
             }
         }
-        return out.sorted { $0.2 > $1.2 }.map { (label: $0.0, url: $0.1) }
+        let sorted = out.sorted { $0.2 > $1.2 }
+        // 分享页/网页线路不直接播；有可播线路时直接剔除，无可播时保留待跨站兜底
+        let playable = sorted.filter { $0.2 >= 40 || $0.1.contains("/parse?url=") }
+        return (playable.isEmpty ? sorted : playable).map { (label: $0.0, url: $0.1) }
     }
     var firstPlayable: (name: String, index: Int)? {
         for line in lines {
