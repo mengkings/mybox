@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import KSPlayer
+import MediaPlayer
 
 /// MiraPlay 风海报卡：圆角海报 + 右上橙色「评分：x.x」徽章（有评分才显示），
 /// 片名居中黑字在下，年份/类型灰字居中。width 可调（网格/横滑行/搜索共用）。
@@ -115,7 +116,18 @@ struct PlayerScreen: View {
     @State private var total: Double = 0
     @State private var scrubbing = false
     @State private var scrubValue: Double = 0
-    @State private var rate: Float = 1.0
+    @State private var rate: Float = Float(PlayerSettings.defaultRate)
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var hintText: String?
+    @State private var dragStart: (time: Date, loc: CGPoint, current: Double,
+                                    brightness: CGFloat, volume: Float)?
+    @State private var slideMode: String?
+    @State private var slideTarget: Double = 0
+    @State private var longPressing = false
+    @State private var lastTap: (time: Date, loc: CGPoint)?
+    @State private var pendingTap: Task<Void, Never>?
+    @State private var skippedIntroFor = ""
+    @State private var skippedOutroFor = 
     @State private var showEpisodes = false
     @State private var showLines = false
     @State private var episodeName: String = ""
@@ -137,6 +149,7 @@ struct PlayerScreen: View {
                     .onPlay { cur, tot in
                         if !scrubbing { current = cur }
                         if tot > 0, tot < 1e9 { total = tot }
+                        checkSkipIntroOutro(cur: cur, tot: tot)
                     }
                     .onFinish { _, error in
                         if let error { handleError(error.localizedDescription) }
@@ -144,9 +157,16 @@ struct PlayerScreen: View {
                     .id(index)
                     .ignoresSafeArea()
             }
-            // 点屏幕出/隐控制栏（控制栏按钮在其上层，互不干扰）
+            // 手势层：单击/双击/长按倍速/滑动音量亮度进度（按播放控制设置）
             Color.clear.contentShape(Rectangle())
-                .onTapGesture { toggleControls() }
+                .gesture(playerGesture)
+            if let hintText, PlayerSettings.gestureHint {
+                Text(hintText)
+                    .font(.headline).foregroundColor(.white)
+                    .padding(.horizontal, 18).padding(.vertical, 10)
+                    .background(Color.black.opacity(0.65), in: Capsule())
+            }
+            logoOverlay
             if isBuffering || !isReady {
                 VStack(spacing: 12) {
                     ProgressView().tint(.white).scaleEffect(1.4)
@@ -172,7 +192,15 @@ struct PlayerScreen: View {
         }
         .onAppear {
             episodeName = item.episodeName
+            PlayerSettings.applySubtitleStyle()
+            applyOrientationSetting()
+            updateNowPlaying()
             scheduleHide()
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .background, PlayerSettings.autoPiP, isPlaying {
+                coordinator.playerLayer?.isPipActive = true
+            }
         }
         .onDisappear {
             hideTask?.cancel()
@@ -197,7 +225,9 @@ struct PlayerScreen: View {
                     Image(systemName: "xmark.circle.fill")
                         .font(.title).foregroundColor(.white.opacity(0.92))
                 }
-                Text(title).font(.headline).foregroundColor(.white).lineLimit(1)
+                if PlayerSettings.showEpisodeTitle {
+                    Text(title).font(.headline).foregroundColor(.white).lineLimit(1)
+                }
                 Spacer()
                 if all.count > 1 {
                     Button("换线路 \(index + 1)/\(all.count)") { showLines = true }
@@ -209,14 +239,14 @@ struct PlayerScreen: View {
             .padding(.horizontal).padding(.top, 8)
             Spacer()
             HStack(spacing: 34) {
-                Button { seekBy(-15) } label: {
+                Button { seekBy(-PlayerSettings.seekStep) } label: {
                     Image(systemName: "gobackward.15").font(.system(size: 30))
                 }
                 Button { togglePlay() } label: {
                     Image(systemName: isPlaying ? "pause.circle.fill" : "play.circle.fill")
                         .font(.system(size: 58))
                 }
-                Button { seekBy(15) } label: {
+                Button { seekBy(PlayerSettings.seekStep) } label: {
                     Image(systemName: "goforward.15").font(.system(size: 30))
                 }
             }
@@ -332,6 +362,7 @@ struct PlayerScreen: View {
             // 显式 play：不依赖自动播放默认值（此前黑屏根因）
             coordinator.playerLayer?.play()
             coordinator.playbackRate = rate
+            updateNowPlaying()
         case .bufferFinished:
             isReady = true
             isBuffering = false
@@ -354,6 +385,7 @@ struct PlayerScreen: View {
         if isPlaying { coordinator.playerLayer?.pause() }
         else { coordinator.playerLayer?.play() }
         isPlaying.toggle()
+        updateNowPlaying()
         scheduleHide()
     }
 
@@ -432,6 +464,177 @@ struct PlayerScreen: View {
         }
     }
 
+    // MARK: - 手势（按播放控制设置）
+
+    private var playerGesture: some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { v in
+                if dragStart == nil {
+                    dragStart = (Date(), v.startLocation, current,
+                                 UIScreen.main.brightness,
+                                 coordinator.playerLayer?.player.playbackVolume ?? 0.5)
+                    slideMode = nil
+                }
+                guard let start = dragStart else { return }
+                let dx = v.translation.width, dy = v.translation.height
+                let moved = hypot(dx, dy)
+                if !longPressing, slideMode == nil, moved < 10,
+                   Date().timeIntervalSince(start.time) > 0.45 {
+                    longPressing = true
+                    coordinator.playbackRate = Float(PlayerSettings.longPressRate)
+                    hintText = "\(Self.rateText(Float(PlayerSettings.longPressRate)))x"
+                }
+                if slideMode == nil, moved > 14 {
+                    if abs(dx) > abs(dy), PlayerSettings.slideProgress, !item.isLive {
+                        slideMode = "progress"
+                    } else if abs(dy) >= abs(dx) {
+                        let left = start.loc.x < UIScreen.main.bounds.width / 2
+                        if left, PlayerSettings.slideBrightness { slideMode = "brightness" }
+                        if !left, PlayerSettings.slideVolume { slideMode = "volume" }
+                    }
+                }
+                switch slideMode {
+                case "progress":
+                    let span = max(total, 1)
+                    slideTarget = min(max(start.current + Double(dx) / 300 * min(span, 600), 0), span)
+                    hintText = "\(Self.fmt(slideTarget)) / \(Self.fmt(total))"
+                case "brightness":
+                    let b = min(max(start.brightness - dy / 350, 0.05), 1)
+                    UIScreen.main.brightness = b
+                    hintText = "亮度 \(Int(b * 100))%"
+                case "volume":
+                    let vol = min(max(start.volume - Float(dy) / 350, 0), 1)
+                    coordinator.playerLayer?.player.playbackVolume = vol
+                    hintText = "音量 \(Int(vol * 100))%"
+                default:
+                    break
+                }
+            }
+            .onEnded { v in
+                let start = dragStart
+                dragStart = nil
+                if longPressing {
+                    longPressing = false
+                    coordinator.playbackRate = rate
+                    hintText = nil
+                    return
+                }
+                if slideMode == "progress" {
+                    coordinator.seek(time: slideTarget)
+                    current = slideTarget
+                }
+                let wasSlide = slideMode != nil
+                slideMode = nil
+                hintText = nil
+                guard !wasSlide, let start,
+                      Date().timeIntervalSince(start.time) < 0.35,
+                      hypot(v.translation.width, v.translation.height) < 10
+                else { return }
+                handleTap(at: v.location)
+            }
+    }
+
+    private func handleTap(at loc: CGPoint) {
+        let now = Date()
+        if let last = lastTap, now.timeIntervalSince(last.time) < 0.36,
+           hypot(loc.x - last.loc.x, loc.y - last.loc.y) < 60 {
+            pendingTap?.cancel()
+            lastTap = nil
+            doAction(isCenter(loc) ? PlayerSettings.doubleTapCenter
+                                   : PlayerSettings.doubleTapSide, at: loc, isDouble: true)
+        } else {
+            lastTap = (now, loc)
+            pendingTap?.cancel()
+            pendingTap = Task {
+                try? await Task.sleep(nanoseconds: 370_000_000)
+                if !Task.isCancelled {
+                    doAction(isCenter(loc) ? PlayerSettings.tapCenter
+                                           : PlayerSettings.tapSide, at: loc, isDouble: false)
+                }
+            }
+        }
+    }
+
+    private func isCenter(_ loc: CGPoint) -> Bool {
+        let w = UIScreen.main.bounds.width
+        return loc.x > w / 3 && loc.x < w * 2 / 3
+    }
+
+    private func doAction(_ action: String, at loc: CGPoint, isDouble: Bool) {
+        switch action {
+        case "showHide": toggleControls()
+        case "playPause": togglePlay()
+        case "seek":
+            let left = loc.x < UIScreen.main.bounds.width / 2
+            seekBy(left ? -PlayerSettings.seekStep : PlayerSettings.seekStep)
+        default: break
+        }
+    }
+
+    // MARK: - 设置生效辅助
+
+    @ViewBuilder
+    private var logoOverlay: some View {
+        if PlayerSettings.logoPosition != "hidden", !item.vodName.isEmpty, showControls {
+            VStack {
+                Spacer()
+                HStack {
+                    if PlayerSettings.logoPosition == "right" { Spacer() }
+                    Text(item.vodName)
+                        .font(.headline.weight(.bold)).foregroundColor(.white)
+                        .shadow(color: .black.opacity(0.7), radius: 4)
+                        .lineLimit(1)
+                    if PlayerSettings.logoPosition == "left" { Spacer() }
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, item.isLive ? 70 : 118)
+            }
+            .allowsHitTesting(false)
+        }
+    }
+
+    private func applyOrientationSetting() {
+        switch PlayerSettings.orientation {
+        case "portrait": setOrientation(.portrait)
+        case "landscape": setOrientation(.landscapeRight)
+        default: setOrientation(item.isLive ? .landscapeRight : .landscapeRight)
+        }
+    }
+
+    private func updateNowPlaying() {
+        guard PlayerSettings.controlCenter else {
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            return
+        }
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: title,
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(rate) : 0,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: current,
+        ]
+        if total > 0 { info[MPMediaItemPropertyPlaybackDuration] = total }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    private func checkSkipIntroOutro(cur: Double, tot: Double) {
+        guard !item.isLive, tot > 60 else { return }
+        let key = "\(episodeName)-\(index)"
+        let intro = PlayerSettings.skipIntro
+        if intro > 0, cur > 0.5, cur < intro, skippedIntroFor != key {
+            skippedIntroFor = key
+            coordinator.seek(time: intro)
+            current = intro
+            return
+        }
+        let outro = PlayerSettings.skipOutro
+        if outro > 0, tot - cur <= outro, tot - cur > 1, skippedOutroFor != key {
+            skippedOutroFor = key
+            if let i = item.episodes.firstIndex(where: { $0.name == episodeName }),
+               i + 1 < item.episodes.count {
+                playEpisode(item.episodes[i + 1])
+            }
+        }
+    }
+
     private func toggleOrientation() {
         let isLandscape = UIScreen.main.bounds.width > UIScreen.main.bounds.height
         setOrientation(isLandscape ? .portrait : .landscapeRight)
@@ -477,6 +680,14 @@ struct PlayerScreen: View {
         // 猫爪站解析带回的 headers 优先（Referer/UA/Cookie 等以源站要求为准）
         for (k, v) in headers { merged[k] = v }
         options.appendHeader(merged)
+        options.canStartPictureInPictureAutomaticallyFromInline = PlayerSettings.autoPiP
+        options.asynchronousDecompression = PlayerSettings.asyncDecode
+        options.registerRemoteControll = PlayerSettings.controlCenter
+        options.startPlayRate = Float(PlayerSettings.defaultRate)
+        if PlayerSettings.precache {
+            options.preferredForwardBufferDuration = 10
+            options.maxBufferDuration = 120
+        }
         return options
     }
 }

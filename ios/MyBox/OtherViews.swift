@@ -515,6 +515,30 @@ struct MineView: View {
                         .padding(16)
                     }
 
+                    sectionTitle("播放器")
+                    card {
+                        NavigationLink {
+                            PlayerSettingsHomeView()
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "play.circle.fill")
+                                    .font(.title3).foregroundColor(.miraBlue)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("播放器设置")
+                                        .font(.body.weight(.medium)).foregroundColor(.black)
+                                    Text("KSPlayer · 播放界面 · 播放控制")
+                                        .font(.caption).foregroundColor(.gray)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundColor(.gray)
+                            }
+                            .padding(16)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
                     sectionTitle("我的追剧")
                     card {
                         NavigationLink {
