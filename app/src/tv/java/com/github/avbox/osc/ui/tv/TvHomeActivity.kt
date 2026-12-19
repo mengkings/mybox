@@ -4,8 +4,11 @@ import com.github.avbox.osc.R
 
 import android.content.Intent
 import android.graphics.Color
+import android.animation.ValueAnimator
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
+import android.view.animation.DecelerateInterpolator
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
 import android.widget.*
@@ -39,7 +42,7 @@ class TvHomeActivity : BaseActivity() {
     }
     private val rows = RowsSupportFragment()
     private val rowAdapter = ArrayObjectAdapter(ListRowPresenter(FocusHighlight.ZOOM_FACTOR_SMALL, false).apply {
-        headerPresenter = null
+        headerPresenter = TvRowHeaderPresenter { dp(it) }
         setSelectEffectEnabled(false)
     })
     private val rails = linkedMapOf<String, Pair<ListRow, ArrayObjectAdapter>>()
@@ -52,6 +55,11 @@ class TvHomeActivity : BaseActivity() {
     private val categoryChips = mutableListOf<TextView>()
     private var section = 0
     private var selectedSort: String? = null
+    private lateinit var bottomLayout: LinearLayout
+    private lateinit var rowsFrame: FrameLayout
+    private var collapseAnimator: ValueAnimator? = null
+    private var collapseFraction = 0f
+    private var collapsed = false
 
     override fun keepStatusBarHidden() = true
 
@@ -78,6 +86,7 @@ class TvHomeActivity : BaseActivity() {
             topMargin = dp(24)
         })
         val bottom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        bottomLayout = bottom
         categoryNavigation = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(48), 0, dp(48), 0)
@@ -94,9 +103,19 @@ class TvHomeActivity : BaseActivity() {
         status.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, dp(13).toFloat())
         bottom.addView(status, LinearLayout.LayoutParams(-1, 0))
         val frame = FrameLayout(this).apply { id = View.generateViewId() }
+        rowsFrame = frame
         bottom.addView(frame, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(bottom, FrameLayout.LayoutParams(-1, dp(324), Gravity.BOTTOM))
         setContentView(root)
+        applyCollapse(0f)
+        root.viewTreeObserver.addOnGlobalFocusChangeListener { _, newFocus ->
+            when {
+                newFocus == null -> Unit
+                isDescendant(newFocus, navigation) -> setCollapsed(false)
+                isDescendant(newFocus, categoryNavigation) || isDescendant(newFocus, rowsFrame) ->
+                    setCollapsed(true)
+            }
+        }
         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R &&
             !PermissionHelper.isStorageGranted(this)) {
             PermissionHelper.requestStorage(this) { _, _ -> }
@@ -110,7 +129,7 @@ class TvHomeActivity : BaseActivity() {
         }
         rows.setOnItemViewSelectedListener { _, item, rowHolder, _ ->
             (rowHolder as? ListRowPresenter.ViewHolder)?.gridView?.apply {
-                setPadding(dp(48), dp(12), dp(48), dp(8))
+                setPadding(dp(48), dp(4), dp(48), dp(8))
                 clipToPadding = false
                 horizontalSpacing = dp(18)
             }
@@ -239,6 +258,20 @@ class TvHomeActivity : BaseActivity() {
         selectCategoryChip(if (recommended.isNotEmpty()) null else firstPartition?.sort?.id)
         if (videos.isNotEmpty()) updateRail("recommended", getString(R.string.tv_ui_030), videos)
         else removeRail("recommended")
+        // 分组行：每个分类一行海报，Hero 收起后露出多行；Idle 分区主动加载
+        val partitionKeys = mutableSetOf<String>()
+        home.partitions.value.forEach { partition ->
+            if (partition.state == HomeViewModel.PartitionState.Idle) {
+                partition.sort.id?.let { home.ensureLoaded(it) }
+            }
+            if (partition.videos.isNotEmpty()) {
+                val key = "partition:${partition.sort.id}"
+                partitionKeys += key
+                updateRail(key, partition.sort.name.orEmpty(), partition.videos)
+            }
+        }
+        rails.keys.filter { it.startsWith("partition:") && it !in partitionKeys }
+            .toList().forEach { removeRail(it) }
         val first = videos.firstOrNull()
         if (!hero.hasVideo && first != null) hero.bind(first)
     }
@@ -608,6 +641,94 @@ class TvHomeActivity : BaseActivity() {
             }.setNegativeButton(getString(R.string.tv_ui_014), null).show()
     }
 
+    private fun isDescendant(view: View, ancestor: View): Boolean {
+        var current: View? = view
+        while (current != null) {
+            if (current === ancestor) return true
+            current = current.parent as? View
+        }
+        return false
+    }
+
+    private fun setCollapsed(target: Boolean) {
+        if (collapsed == target && collapseAnimator == null) return
+        collapsed = target
+        collapseAnimator?.cancel()
+        val from = collapseFraction
+        val to = if (target) 1f else 0f
+        if (from == to) { applyCollapse(to); return }
+        collapseAnimator = ValueAnimator.ofFloat(from, to).apply {
+            duration = 340
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { applyCollapse(it.animatedValue as Float) }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    collapseAnimator = null
+                }
+                override fun onAnimationCancel(animation: android.animation.Animator) {
+                    collapseAnimator = null
+                }
+            })
+            start()
+        }
+    }
+
+    private fun applyCollapse(fraction: Float) {
+        collapseFraction = fraction
+        hero.setCollapse(fraction)
+        val screenHeight = resources.displayMetrics.heightPixels
+        val expanded = dp(324)
+        val collapsedHeight = minOf(dp(604), screenHeight - dp(116))
+        val height = (expanded + (collapsedHeight - expanded) * fraction).toInt()
+        bottomLayout.layoutParams = (bottomLayout.layoutParams as FrameLayout.LayoutParams).apply {
+            this.height = height
+        }
+        // 收起时下方区域压暗，避免海报行文字与大封面重影
+        bottomLayout.setBackgroundColor(
+            Color.argb((235 * fraction).toInt(), 9, 13, 22)
+        )
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_MENU) {
+            if (collapsed) {
+                setCollapsed(false)
+                liveButton.requestFocus()
+            } else {
+                setCollapsed(true)
+                (categoryNavigation.getChildAt(0) ?: rowsFrame).requestFocus()
+            }
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
     internal fun dp(value: Int): Int = (value * tvLayoutScale(this)).toInt()
+}
+
+private class TvRowHeaderPresenter(private val dp: (Int) -> Int) : RowHeaderPresenter() {
+    override fun onCreateViewHolder(parent: android.view.ViewGroup): Presenter.ViewHolder {
+        val title = TextView(parent.context).apply {
+            setTextColor(Color.WHITE)
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, dp(19).toFloat())
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(48), dp(10), dp(48), dp(2))
+            isFocusable = false
+            layoutParams = android.view.ViewGroup.LayoutParams(-1, dp(40))
+        }
+        return ViewHolder(title)
+    }
+
+    override fun onBindViewHolder(viewHolder: Presenter.ViewHolder, item: Any?) {
+        val title = viewHolder.view as TextView
+        title.text = when (item) {
+            is ListRow -> item.headerItem?.name.orEmpty()
+            is HeaderItem -> item.name.orEmpty()
+            else -> ""
+        }
+    }
+
+    override fun onUnbindViewHolder(viewHolder: Presenter.ViewHolder) = Unit
 }
 

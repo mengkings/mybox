@@ -30,7 +30,18 @@ internal class TvHeroView(
     private val overview = text(19f).apply { maxLines = 2; setLineSpacing(0f, 1.25f); ellipsize = android.text.TextUtils.TruncateAt.END }
     private var current: String? = null
     private var request: Job? = null
+    private lateinit var column: LinearLayout
     val hasVideo: Boolean get() = current != null
+
+    /** fraction 0 = 全屏大封面，1 = 上移收起（露出下方分组/海报行）。 */
+    fun setCollapse(fraction: Float) {
+        val f = fraction.coerceIn(0f, 1f)
+        image.translationY = -dp(210) * f
+        nextImage.translationY = -dp(210) * f
+        column.translationY = -dp(150) * f
+        column.alpha = (1f - f * 1.7f).coerceIn(0f, 1f)
+        column.visibility = if (column.alpha <= 0.01f) INVISIBLE else VISIBLE
+    }
 
     init {
         addView(image, LayoutParams(-1, -1))
@@ -43,7 +54,7 @@ internal class TvHeroView(
             background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,
                 intArrayOf(0xF2000000.toInt(), 0xB3000000.toInt(), 0x40000000, Color.TRANSPARENT))
         }, LayoutParams(-1, -1))
-        val column = LinearLayout(context).apply {
+        column = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.BOTTOM
             setPadding(dp(48), 0, dp(16), 0)
