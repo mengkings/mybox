@@ -24,17 +24,21 @@ struct LiveView: View {
                 if store.effectiveLiveURL.isEmpty {
                     Text("先在首页填源地址，直播会随源带入；或到「我的」单独填直播地址")
                         .foregroundColor(.gray).padding()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if loading && channels.isEmpty {
-                    ProgressView()
+                    ProgressView().tint(.white)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if let error, channels.isEmpty {
                     VStack(spacing: 12) {
                         Text(error).foregroundColor(.red)
                         Button("重试") { Task { await load() } }
+                            .foregroundColor(.white)
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     List {
                         ForEach(groups, id: \.0) { group, list in
-                            Section(group) {
+                            Section {
                                 ForEach(list) { ch in
                                     HStack {
                                         Button {
@@ -44,28 +48,39 @@ struct LiveView: View {
                                             }
                                         } label: {
                                             HStack {
-                                                Image(systemName: "tv").foregroundColor(.red)
-                                                Text(ch.name).foregroundColor(.primary)
+                                                Image(systemName: "tv").foregroundColor(.white)
+                                                Text(ch.name).foregroundColor(.white)
                                                 Spacer()
                                                 Text("\(ch.urls.count) 源")
                                                     .font(.caption).foregroundColor(.gray)
                                             }
                                         }
+                                        .buttonStyle(.plain)
                                         if ch.urls.count > 1 {
                                             Button("换源") {
                                                 let cur = sourceIndex[ch.id] ?? 0
                                                 sourceIndex[ch.id] = (cur + 1) % ch.urls.count
                                             }
                                             .font(.caption)
-                                            .buttonStyle(.bordered)
+                                            .foregroundColor(.white)
+                                            .padding(.horizontal, 10).padding(.vertical, 5)
+                                            .background(Color.white.opacity(0.14), in: Capsule())
+                                            .buttonStyle(.plain)
                                         }
                                     }
+                                    .listRowBackground(Color.white.opacity(0.06))
                                 }
+                            } header: {
+                                Text(group).foregroundColor(.gray)
                             }
                         }
+                        Color.clear.frame(height: 90)
+                            .listRowBackground(Color.clear)
                     }
+                    .scrollContentBackground(.hidden)
                 }
             }
+            .background(Color.black)
             .navigationTitle("直播")
             .task { if channels.isEmpty { await load() } }
             .refreshable { await load() }
@@ -104,14 +119,18 @@ struct SearchView: View {
         NavigationStack {
             Group {
                 if searching {
-                    ProgressView()
+                    ProgressView().tint(.white)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if results.isEmpty {
                     Text(keyword.isEmpty ? "搜全部采集站" : "没搜到")
                         .foregroundColor(.gray)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     ScrollView {
-                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())],
-                                  spacing: 14) {
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 14),
+                                            GridItem(.flexible(), spacing: 14),
+                                            GridItem(.flexible(), spacing: 14)],
+                                  spacing: 18) {
                             ForEach(Array(results.enumerated()), id: \.offset) { _, pair in
                                 NavigationLink {
                                     DetailView(site: pair.0, vodId: pair.1.vodId)
@@ -122,8 +141,12 @@ struct SearchView: View {
                                             .lineLimit(1)
                                     }
                                 }
+                                .buttonStyle(.plain)
                             }
-                        }.padding()
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.top, 8)
+                        .padding(.bottom, 120)
                     }
                 }
             }
@@ -161,41 +184,57 @@ struct MineView: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("点播源地址") {
+                Section {
                     TextField("https://…/config.json", text: $configInput)
                         .autocapitalization(.none).keyboardType(.URL)
+                        .foregroundColor(.white)
                     Button("保存并重新加载") {
                         store.configURL = configInput.trimmingCharacters(in: .whitespaces)
                         Task { await store.loadConfig() }
                     }
-                    if store.loadingConfig { ProgressView() }
+                    .foregroundColor(.white)
+                    if store.loadingConfig { ProgressView().tint(.white) }
                     if let e = store.configError { Text(e).foregroundColor(.red).font(.footnote) }
                     Text("可用采集站 \(store.supportedSites.count) 个，爬虫站 \(store.unsupportedCount) 个 iOS 不支持")
                         .font(.footnote).foregroundColor(.gray)
+                } header: {
+                    Text("点播源地址").foregroundColor(.gray)
                 }
-                Section("直播源地址（留空用点播源自带）") {
+                Section {
                     TextField("https://…/live.txt 或 .m3u", text: $liveInput)
                         .autocapitalization(.none).keyboardType(.URL)
+                        .foregroundColor(.white)
                     Button("保存直播地址") {
                         store.liveURL = liveInput.trimmingCharacters(in: .whitespaces)
                     }
+                    .foregroundColor(.white)
+                } header: {
+                    Text("直播源地址（留空用点播源自带）").foregroundColor(.gray)
                 }
-                Section("收藏") {
+                Section {
                     if store.favorites.isEmpty { Text("暂无").foregroundColor(.gray) }
                     ForEach(store.favorites) { item in savedRow(item) }
+                } header: {
+                    Text("收藏").foregroundColor(.gray)
                 }
-                Section("历史") {
+                Section {
                     if store.history.isEmpty { Text("暂无").foregroundColor(.gray) }
                     ForEach(store.history) { item in savedRow(item) }
                     if !store.history.isEmpty {
                         Button("清空历史", role: .destructive) { store.clearHistory() }
                     }
+                } header: {
+                    Text("历史").foregroundColor(.gray)
                 }
                 Section {
                     Text("mybox iOS 1.0.0 · 孟伟 · mengkings\n采集站可用，爬虫站（type 3）iOS 不支持，电视版可用。")
                         .font(.footnote).foregroundColor(.gray)
                 }
+                Color.clear.frame(height: 90)
+                    .listRowBackground(Color.clear)
             }
+            .scrollContentBackground(.hidden)
+            .background(Color.black)
             .navigationTitle("我的")
             .onAppear {
                 configInput = store.configURL
@@ -214,19 +253,21 @@ struct MineView: View {
                     AsyncImage(url: URL(string: item.vodPic)) { phase in
                         switch phase {
                         case .success(let img): img.resizable().scaledToFill()
-                        default: Rectangle().fill(Color(white: 0.85))
+                        default: Rectangle().fill(Color(white: 0.2))
                         }
                     }
                     .frame(width: 44, height: 62).clipped().cornerRadius(6)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(item.vodName).lineLimit(1)
+                        Text(item.vodName).foregroundColor(.white).lineLimit(1)
                         Text("\(item.siteName) · \(item.remarks)")
                             .font(.caption).foregroundColor(.gray).lineLimit(1)
                     }
                 }
             }
+            .listRowBackground(Color.white.opacity(0.06))
         } else {
-            Text(item.vodName)
+            Text(item.vodName).foregroundColor(.white)
+                .listRowBackground(Color.white.opacity(0.06))
         }
     }
 }
