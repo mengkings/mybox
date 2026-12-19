@@ -622,6 +622,12 @@ class PlayContainer(activity: Activity) : FrameLayout(activity), CustomAdapt, Pl
         return playerController.onBackPressed()
     }
 
+    /** TV 遥控按键转发给播放器控制器；返回 true 表示已消费。 */
+    fun handleRemoteKey(event: KeyEvent): Boolean {
+        if (playerController == null) return false
+        return (playerController as? VideoPlayerController)?.handleRemoteKey(event) ?: false
+    }
+
     fun isPortraitVideo(): Boolean {
         return kernelView?.isPortraitVideo() == true
     }

@@ -10,6 +10,7 @@ import android.graphics.Rect
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Looper
+import android.view.KeyEvent
 import android.webkit.WebView
 import android.widget.Toast
 import androidx.activity.compose.setContent
@@ -417,6 +418,13 @@ class DetailActivity : BaseActivity(), PageHost {
     }
 
     fun startDetailFallbackAfterLinesExhausted(): Boolean = vm.startFallbackAfterLinesExhausted()
+
+    // 全屏播放时遥控按键先给播放器：确认暂停/继续、菜单/下键调控制栏、左右快退快进。
+    // 控制栏焦点内或弹窗打开时播放器返回 false，交给 Compose 焦点系统选按钮/选集/线路。
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (isFullBox() && playContainer?.handleRemoteKey(event) == true) return true
+        return super.dispatchKeyEvent(event)
+    }
 
     override fun onResume() {
         super.onResume()

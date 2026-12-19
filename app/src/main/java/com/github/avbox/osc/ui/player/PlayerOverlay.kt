@@ -5,6 +5,7 @@ import android.content.res.Resources
 import android.util.TypedValue
 import androidx.annotation.DimenRes
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.platform.LocalContext
@@ -22,7 +23,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -216,7 +223,21 @@ internal fun PlayerMenuButton(
     @DimenRes textSizeId: Int = R.dimen.ts_20,
 ) {
     var pressed by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
     val buttonModifier = modifier
+        .onFocusChanged { focused = it.isFocused }
+        .onPreviewKeyEvent { event ->
+            val confirm = event.key == Key.DirectionCenter ||
+                event.key == Key.Enter ||
+                event.key == Key.NumPadEnter
+            if (!confirm) {
+                false
+            } else {
+                if (event.type == KeyEventType.KeyUp) onClick()
+                true
+            }
+        }
+        .focusable()
         .pointerInput(onClick, onLongClick) {
             detectTapGestures(
                 onPress = {
@@ -229,17 +250,21 @@ internal fun PlayerMenuButton(
             )
         }
         .background(
-            if (pressed) Color.White.copy(alpha = 0.16f) else Color.Transparent,
+            when {
+                focused -> Color.White
+                pressed -> Color.White.copy(alpha = 0.16f)
+                else -> Color.Transparent
+            },
             RoundedCornerShape(playerDim(R.dimen.vs_5)),
         )
         .padding(horizontal = playerDim(R.dimen.vs_10), vertical = playerDim(R.dimen.vs_5))
     Text(
         text = text,
-        color = textColor,
+        color = if (focused) Color.Black else textColor,
         fontSize = playerTextSize(textSizeId),
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
-        fontWeight = if (pressed) FontWeight.Bold else FontWeight.Medium,
+        fontWeight = if (pressed || focused) FontWeight.Bold else FontWeight.Medium,
         modifier = buttonModifier,
     )
 }

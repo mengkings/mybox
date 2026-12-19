@@ -7,6 +7,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -24,18 +25,27 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
@@ -83,8 +93,15 @@ fun PlayerBottomBar(
     } else {
         6.dp
     }
+    val playPauseFocus = remember { FocusRequester() }
+    LaunchedEffect(state.controlsFocusRequest) {
+        if (state.controlsFocusRequest > 0 && state.controlsVisible && !state.previewMode) {
+            runCatching { playPauseFocus.requestFocus() }
+        }
+    }
     Column(
         modifier
+            .onFocusChanged { state.updateControlsFocusWithin(it.hasFocus) }
             .fillMaxWidth()
             .background(
                 Brush.verticalGradient(
@@ -162,6 +179,7 @@ fun PlayerBottomBar(
             PlayerActionRow(
                 state = state,
                 actions = actions,
+                playPauseFocus = playPauseFocus,
                 modifier = Modifier.padding(top = 6.dp),
             )
         }
@@ -201,6 +219,7 @@ internal const val OVERLAY_PILL_ALPHA = 0.2f
 private fun PlayerActionRow(
     state: PlayerUiState,
     actions: PlayerActions,
+    playPauseFocus: FocusRequester,
     modifier: Modifier = Modifier,
 ) {
     val actionBox = playerDim(R.dimen.vs_70)
@@ -209,7 +228,12 @@ private fun PlayerActionRow(
         modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PlayerTransportRow(state = state, actions = actions, modifier = Modifier.weight(1f))
+        PlayerTransportRow(
+            state = state,
+            actions = actions,
+            playPauseFocus = playPauseFocus,
+            modifier = Modifier.weight(1f),
+        )
         Row(
             horizontalArrangement = Arrangement.spacedBy(playerDim(R.dimen.vs_12)),
             verticalAlignment = Alignment.CenterVertically,
@@ -242,6 +266,7 @@ private const val TRANSPORT_SIDE_RATIO = 5f / 7f
 private fun PlayerTransportRow(
     state: PlayerUiState,
     actions: PlayerActions,
+    playPauseFocus: FocusRequester,
     modifier: Modifier = Modifier,
 ) {
     val gap = playerDim(R.dimen.vs_12)
@@ -268,6 +293,7 @@ private fun PlayerTransportRow(
                 box = box,
                 iconSize = box,
                 testTag = TRANSPORT_PLAY_PAUSE_TAG,
+                focusRequester = playPauseFocus,
                 onClick = actions::onPlayPauseClicked,
             )
             TransportButton(
@@ -303,6 +329,7 @@ private fun TransportButton(
     iconSize: Dp,
     onClick: () -> Unit,
     testTag: String? = null,
+    focusRequester: FocusRequester? = null,
 ) {
     Box(
         Modifier.size(box),
@@ -313,6 +340,10 @@ private fun TransportButton(
             contentDescription = contentDescription,
             modifier = Modifier
                 .size(iconSize)
+                .then(
+                    if (focusRequester != null) Modifier.focusRequester(focusRequester)
+                    else Modifier
+                )
                 .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
                 .playerPressEffect(onTap = onClick),
         )
@@ -390,8 +421,9 @@ private fun PlayerSeekRow(
 ) {
     var draggingLocal by remember { mutableStateOf(false) }
     var dragProgress by remember { mutableStateOf(0f) }
+    var seekFocused by remember { mutableStateOf(false) }
 
-    val thumbActive = draggingLocal || state.dragging
+    val thumbActive = draggingLocal || state.dragging || seekFocused
     val density = LocalDensity.current
     val thumbRadiusDp = animateFloatAsState(
         targetValue = if (thumbActive) SeekThumbRadiusActive.value else SeekThumbRadius.value,
@@ -405,6 +437,24 @@ private fun PlayerSeekRow(
 
     var seekModifier = modifier
         .height(playerDim(R.dimen.vs_30))
+        .onFocusChanged { seekFocused = it.isFocused }
+        .onPreviewKeyEvent { event ->
+            // 进度条聚焦时左右键步进快退/快进，上下键仍移焦点到按钮行。
+            if (event.type != KeyEventType.KeyDown) {
+                event.key == Key.DirectionLeft || event.key == Key.DirectionRight
+            } else when (event.key) {
+                Key.DirectionLeft -> {
+                    actions.onSeekStep(-1)
+                    true
+                }
+                Key.DirectionRight -> {
+                    actions.onSeekStep(1)
+                    true
+                }
+                else -> false
+            }
+        }
+        .focusable()
         .pointerInput(Unit) {
             awaitPointerEventScope {
                 while (true) {

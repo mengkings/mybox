@@ -331,6 +331,9 @@ internal class PlayerActionsDelegate(private val host: VideoPlayerController) : 
             host.state.updateDragging(true)
             host.stopProgress()
             host.uiHandler.removeCallbacks(host.idleHideRunnable)
+            // 步进起点必须是当前进度，否则第一次按左右键会跳回片头附近。
+            keySeekProgress = (snapshot.positionMs.toLong() * SEEK_MAX / duration).toInt()
+                .coerceIn(0, SEEK_MAX)
         }
         keySeekProgress = (keySeekProgress + keySeekIncrement(duration) * dir).coerceIn(0, SEEK_MAX)
         host.state.updateSeekPreviewPositionMs(seekBarToPosition(keySeekProgress, duration))

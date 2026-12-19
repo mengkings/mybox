@@ -8,6 +8,7 @@ import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
@@ -57,6 +58,22 @@ class VideoPlayerController(
     companion object {
 
         private const val LOCK_HIDE_DELAY_MS = 3000L
+
+        private val REMOTE_CONSUMED_KEYS = setOf(
+            KeyEvent.KEYCODE_DPAD_CENTER,
+            KeyEvent.KEYCODE_ENTER,
+            KeyEvent.KEYCODE_NUMPAD_ENTER,
+            KeyEvent.KEYCODE_MENU,
+            KeyEvent.KEYCODE_DPAD_LEFT,
+            KeyEvent.KEYCODE_DPAD_RIGHT,
+            KeyEvent.KEYCODE_DPAD_UP,
+            KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+            KeyEvent.KEYCODE_MEDIA_PLAY,
+            KeyEvent.KEYCODE_MEDIA_PAUSE,
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
+            KeyEvent.KEYCODE_MEDIA_REWIND,
+        )
     }
 
     internal val state: PlayerUiState = PlayerUiState()
@@ -451,6 +468,106 @@ class VideoPlayerController(
 
     override fun toggleControlBar() {
         actions.toggleControls()
+    }
+
+    /**
+     * TV 遥控按键（点播全屏时由 DetailActivity 转发）：
+     * - 确认键：暂停/继续并显示控制栏；焦点已在控制栏内时改为点选当前按钮，
+     *   否则选集/线路/倍速没法用遥控确认。
+     * - 菜单键/下键：调出控制栏并把焦点落进去（菜单键再按隐藏）。
+     * - 左右键：焦点不在控制栏时快退/快进（长按连发步进，松手后自动提交）；
+     *   焦点在栏内时交给 Compose 做焦点移动，进度条聚焦时左右仍是步进。
+     * - 返回键不在这里处理，沿用 onBackPressed 先藏控制栏。
+     * 返回 true 表示已消费；false 交给 Compose 焦点系统/系统处理。
+     */
+    fun handleRemoteKey(event: KeyEvent): Boolean {
+        if (state.previewMode) return false
+        if (state.overlayPanelOpen) return false
+        if (event.action != KeyEvent.ACTION_DOWN) {
+            // 吃掉已消费键的抬起，避免落到焦点按钮上误触发点击。
+            return event.keyCode in REMOTE_CONSUMED_KEYS && !state.controlsFocusWithin
+        }
+        if (state.controlsVisible) actions.keepControlsAlive()
+        if (state.locked) {
+            if (event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+                event.keyCode == KeyEvent.KEYCODE_ENTER ||
+                event.keyCode == KeyEvent.KEYCODE_MENU
+            ) {
+                showLockView()
+                return true
+            }
+            return false
+        }
+        return when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
+            KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+            -> {
+                if (state.controlsVisible && state.controlsFocusWithin &&
+                    event.keyCode != KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+                ) {
+                    false
+                } else {
+                    if (!state.controlsVisible) actions.applyShowBottom()
+                    actions.onPlayPauseClicked()
+                    true
+                }
+            }
+            KeyEvent.KEYCODE_MEDIA_PLAY -> {
+                if (!state.controlsVisible) actions.applyShowBottom()
+                videoView?.start()
+                actions.keepControlsAlive()
+                true
+            }
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                if (!state.controlsVisible) actions.applyShowBottom()
+                videoView?.pause()
+                actions.keepControlsAlive()
+                true
+            }
+            KeyEvent.KEYCODE_MENU -> {
+                if (state.controlsVisible && state.controlsFocusWithin) {
+                    actions.hideBottom()
+                } else {
+                    if (!state.controlsVisible) actions.applyShowBottom()
+                    state.requestControlsFocus()
+                    actions.keepControlsAlive()
+                }
+                true
+            }
+            KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_UP -> {
+                if (!state.controlsVisible) {
+                    actions.applyShowBottom()
+                    state.requestControlsFocus()
+                    true
+                } else if (!state.controlsFocusWithin) {
+                    state.requestControlsFocus()
+                    true
+                } else {
+                    false
+                }
+            }
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                if (state.controlsFocusWithin &&
+                    event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT
+                ) {
+                    false
+                } else {
+                    actions.onSeekStep(-1)
+                    true
+                }
+            }
+            KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                if (state.controlsFocusWithin &&
+                    event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
+                ) {
+                    false
+                } else {
+                    actions.onSeekStep(1)
+                    true
+                }
+            }
+            else -> false
+        }
     }
 
     internal fun showLockView() {

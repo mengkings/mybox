@@ -28,6 +28,12 @@ class PlayerUiState {
 
     var controlsVisible: Boolean by mutableStateOf(false)
         private set
+    /** TV 遥控焦点是否已落在控制栏内；不在时左右键走快退快进，在时走焦点移动。 */
+    var controlsFocusWithin: Boolean by mutableStateOf(false)
+        private set
+    /** 递增计数：请求控制栏把焦点落到播放/暂停按钮（确认/菜单/下键调出时）。 */
+    var controlsFocusRequest: Int by mutableStateOf(0)
+        private set
     var dragging: Boolean by mutableStateOf(false)
         private set
     var seekPreviewPositionMs: Long by mutableStateOf(0L)
@@ -325,6 +331,15 @@ class PlayerUiState {
 
     fun updateControlsVisible(value: Boolean) {
         controlsVisible = value
+        if (!value) controlsFocusWithin = false
+    }
+
+    fun updateControlsFocusWithin(value: Boolean) {
+        controlsFocusWithin = value
+    }
+
+    fun requestControlsFocus() {
+        controlsFocusRequest += 1
     }
 
     fun updateSpeedOld(value: Float) {
