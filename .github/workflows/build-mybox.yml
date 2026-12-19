@@ -1,0 +1,91 @@
+name: Build mybox TV APK (unsigned)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [mybox, main]
+    paths:
+      - 'app/**'
+      - 'pyramid/**'
+      - 'quickjs/**'
+      - 'libs/**'
+      - 'gradle/**'
+      - '*.gradle.kts'
+      - 'gradle.properties'
+      - '.github/workflows/build-mybox.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: mybox ${{ matrix.abi }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [arm64-v8a, armeabi-v7a]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Python 3.10 (Chaquopy)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: Install Android SDK / NDK
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n1)"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" --install "platform-tools" "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.2.12479018"
+          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
+            ln -s android-37.0 "$ANDROID_HOME/platforms/android-37"
+          fi
+          echo "CHAQUOPY_BUILD_PYTHON=$(which python)" >> "$GITHUB_ENV"
+
+      - name: Generate mybox icons
+        run: |
+          python -m pip install --quiet pillow
+          python scripts/generate_mybox_icons.py
+
+      - name: Build unsigned release APK
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          ./gradlew :app:assembleRelease --no-daemon --stacktrace \
+            -PMYBOX_TV_BUILD=true \
+            -PMYBOX_ABI=${{ matrix.abi }} \
+            -PMYBOX_VERSION_CODE=100 \
+            -PMYBOX_VERSION_NAME=1.0.0
+
+      - name: Verify package / ABI / leanback
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/mybox_release.apk"
+          test -s "$APK"
+          AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n1)"
+          BADGING="$("$AAPT" dump badging "$APK")"
+          echo "$BADGING" | head -5
+          echo "$BADGING" | grep -F "package: name='com.mengwei.mybox'"
+          echo "$BADGING" | grep -F "versionCode='100'"
+          echo "$BADGING" | grep -F "versionName='1.0.0'"
+          echo "$BADGING" | grep -F "native-code: '${{ matrix.abi }}'"
+          "$AAPT" dump xmltree "$APK" AndroidManifest.xml | grep -q 'android.software.leanback'
+          mkdir -p out
+          cp "$APK" "out/mybox-1.0.0-${{ matrix.abi }}-unsigned.apk"
+          sha256sum "out/mybox-1.0.0-${{ matrix.abi }}-unsigned.apk" | tee "out/mybox-1.0.0-${{ matrix.abi }}-unsigned.apk.sha256"
+
+      - name: Upload unsigned APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: mybox-1.0.0-${{ matrix.abi }}-unsigned
+          path: out/*
+          if-no-files-found: error
+          retention-days: 30
