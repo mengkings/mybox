@@ -1,7 +1,6 @@
 [versions]
 leanback = "1.2.0"
 agp = "9.4.1"
-chaquopy = "17.1.0"
 compileSdk = "37"
 ndk = "27.2.12479018"
 minSdk = "22"
@@ -125,7 +124,6 @@ capsule = { group = "io.github.kyant0", name = "capsule", version.ref = "capsule
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 android-library = { id = "com.android.library", version.ref = "agp" }
-chaquopy = { id = "com.chaquo.python", version.ref = "chaquopy" }
 kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }

@@ -9,13 +9,6 @@ pluginManagement {
         maven("https://maven.aliyun.com/repository/public")
         maven("https://maven.aliyun.com/repository/releases")
     }
-    resolutionStrategy {
-        eachPlugin {
-            if (requested.id.id == "com.chaquo.python") {
-                useModule("com.chaquo.python:gradle:${requested.version}")
-            }
-        }
-    }
 }
 
 dependencyResolutionManagement {
