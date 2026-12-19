@@ -326,6 +326,36 @@ fun SettingsPage(
 
 }
 
+@Composable
+private fun AboutSheet(versionName: String, onDismiss: () -> Unit) {
+    AVBoxBottomSheet(
+        onDismissRequest = onDismiss,
+        title = stringResource(R.string.settings_about),
+        modifier = Modifier.fillMaxHeight(AboutSheetHeightFraction),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 16.dp),
+        ) {
+            if (versionName.isNotEmpty()) {
+                Text(
+                    text = stringResource(R.string.settings_about_version, versionName),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                text = stringResource(R.string.settings_about_disclaimer),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
+    }
+}
+
 private const val AboutSheetHeightFraction = 0.6f
 
 
