@@ -2,6 +2,7 @@ package com.github.avbox.osc.ui.components
 
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -289,10 +290,13 @@ fun SettingsSwitchRow(
     enabled: Boolean = true,
     leadingIconRes: Int? = null,
 ) {
+    var focused by remember { mutableStateOf(false) }
     Row(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 64.dp)
+            .onFocusChanged { focused = it.hasFocus }
+            .background(if (focused) Color.White else Color.Transparent)
             .then(
                 if (onCheckedChange != null) {
                     Modifier.clickable(enabled = enabled, onClick = { onCheckedChange(!checked) })
@@ -305,7 +309,15 @@ fun SettingsSwitchRow(
     ) {
         leadingIconRes?.let { RowLeadingIcon(it, enabled) }
         Column(modifier = Modifier.weight(1f)) {
-            RowTitle(title = title, enabled = enabled)
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = when {
+                    focused -> Color.Black
+                    enabled -> MaterialTheme.colorScheme.onSurface
+                    else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                },
+            )
             if (subtitle != null) {
                 RowSubtitle(text = subtitle, enabled = enabled, maxLines = subtitleMaxLines)
             }
@@ -327,10 +339,16 @@ fun SettingsOptionRow(
     trailing: (@Composable () -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
 ) {
+    var focused by remember { mutableStateOf(false) }
     Row(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
+            .onFocusChanged { focused = it.hasFocus }
+            .background(if (focused) Color.White else Color.Transparent)
+            .then(
+                if (focused) Modifier.border(2.dp, Color.White) else Modifier
+            )
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick,
@@ -341,7 +359,11 @@ fun SettingsOptionRow(
         Text(
             text = title,
             style = MaterialTheme.typography.titleMedium,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            color = when {
+                focused -> Color.Black
+                selected -> MaterialTheme.colorScheme.primary
+                else -> MaterialTheme.colorScheme.onSurface
+            },
             modifier = Modifier.weight(1f),
         )
         trailing?.invoke()

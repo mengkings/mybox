@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -65,6 +66,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusGroup
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -89,10 +94,10 @@ import com.github.avbox.osc.ui.components.LocalSheetDismiss
 import com.github.avbox.osc.ui.components.LocalSheetDismissThen
 import com.github.avbox.osc.ui.components.SettingsCard
 import com.github.avbox.osc.ui.components.SettingsCardPosition
-import com.github.avbox.osc.ui.components.SettingsGroup
 import com.github.avbox.osc.ui.components.SettingsOptionRow
 import com.github.avbox.osc.ui.components.SettingsSwitchRow
 import com.github.avbox.osc.ui.theme.cardContainer
+import com.github.avbox.osc.util.ScreenUtils
 import java.util.ArrayList
 import java.util.Date
 import kotlin.math.max
@@ -254,8 +259,11 @@ private fun HomeChannelListSection(
             .distinctUntilChanged()
             .collect { (index, offset) -> onBrowseGroupScrollChanged(index, offset) }
     }
+    val overscan = if (ScreenUtils.isTv(LocalContext.current) ||
+        LocalConfiguration.current.screenWidthDp >= 600
+    ) 48.dp else 12.dp
     Row(
-        modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        modifier = modifier.fillMaxWidth().padding(start = overscan, end = overscan, top = 8.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         LazyColumn(
@@ -820,27 +828,50 @@ private fun SettingsSheet(
     onItemLongClick: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AVBoxBottomSheet(
-        onDismissRequest = onDismiss,
-        title = stringResource(R.string.live_settings),
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        isScrollable = false,
+    // TV: force the dark sheet (same as the pairing dialog) regardless of the
+    // system/light theme, otherwise the sheet renders white on the TV.
+    MaterialTheme(
+        colorScheme = darkColorScheme(
+            surface = Color(0xFF171A22),
+            surfaceContainer = Color(0xFF171A22),
+            surfaceBright = Color(0xFF232733),
+            onSurface = Color.White,
+            onSurfaceVariant = Color(0xFFB8BEC9),
+        ),
     ) {
-        LazyColumn(
-            modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
+        AVBoxBottomSheet(
+            onDismissRequest = onDismiss,
+            title = stringResource(R.string.live_settings),
+            containerColor = Color(0xFF171A22),
+            isScrollable = false,
         ) {
-            settings.groups.forEach { group ->
-                item(key = "sg" + group.groupIndex) {
-                    SettingsGroup(
-                        title = if (group.longPressDelete) {
-                            stringResource(R.string.live_group_long_press_delete, group.title)
-                        } else {
-                            group.title
-                        },
-                    ) {
-                        group.items.forEachIndexed { index, item ->
+            // Flatten groups into one LazyColumn item per row: a single huge
+            // group item breaks D-pad focus search and focus-driven scrolling
+            // on TV (remote down did nothing). Per-row items let focus move
+            // down and the list auto-scroll to keep the focused row visible.
+            val firstRowFocus = remember { FocusRequester() }
+            LaunchedEffect(Unit) {
+                runCatching { firstRowFocus.requestFocus() }
+            }
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp).focusGroup(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
+            ) {
+                settings.groups.forEach { group ->
+                    item(key = "sg_title_" + group.groupIndex) {
+                        Text(
+                            text = if (group.longPressDelete) {
+                                stringResource(R.string.live_group_long_press_delete, group.title)
+                            } else {
+                                group.title
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 8.dp),
+                        )
+                    }
+                    group.items.forEachIndexed { index, item ->
+                        item(key = "sg_" + group.groupIndex + "_" + item.itemIndex) {
                             val position = when {
                                 group.items.size == 1 -> SettingsCardPosition.SINGLE
                                 index == 0 -> SettingsCardPosition.FIRST
@@ -850,18 +881,26 @@ private fun SettingsSheet(
                             SettingsCard(
                                 position = position,
                                 color = MaterialTheme.colorScheme.surfaceBright,
+                                modifier = Modifier.padding(bottom = 2.dp),
                             ) {
+                                val rowModifier = if (group.groupIndex == settings.groups.firstOrNull()?.groupIndex && index == 0) {
+                                    Modifier.focusRequester(firstRowFocus)
+                                } else {
+                                    Modifier
+                                }
                                 if (group.switchRow) {
                                     SettingsSwitchRow(
                                         title = item.title,
                                         checked = item.checked,
                                         onCheckedChange = { onItemClick(group.groupIndex, item.itemIndex) },
+                                        modifier = rowModifier,
                                     )
                                 } else {
                                     SettingsOptionRow(
                                         title = item.title,
                                         selected = item.selected,
                                         onClick = { onItemClick(group.groupIndex, item.itemIndex) },
+                                        modifier = rowModifier,
                                         onLongClick = if (group.groupIndex == LiveSettingsSnapshot.CONFIG_GROUP_INDEX && item.itemIndex > 0) {
                                             { onItemLongClick(item.itemIndex - 1) }
                                         } else {

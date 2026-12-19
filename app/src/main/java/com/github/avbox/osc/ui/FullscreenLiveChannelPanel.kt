@@ -28,6 +28,9 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import com.github.avbox.osc.util.ScreenUtils
 import com.github.avbox.osc.R
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -95,10 +98,15 @@ internal fun FullscreenLiveChannelPanel(
         }
     }
 
+    // Overscan safe margin: TV crops the panel edges, category names
+    // (央视/卫视…) were cut off at the left edge.
+    val overscan = if (ScreenUtils.isTv(LocalContext.current) ||
+        LocalConfiguration.current.screenWidthDp >= 600
+    ) 48.dp else 10.dp
     Row(
         modifier = modifier
             .background(PanelGradient)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .padding(start = overscan, end = overscan, top = 24.dp, bottom = 24.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         LazyColumn(
