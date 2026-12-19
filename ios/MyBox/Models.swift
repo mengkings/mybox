@@ -118,6 +118,12 @@ struct Vod: Decodable, Identifiable, Hashable {
             }
             return (name: i < froms.count && !froms[i].isEmpty ? froms[i] : "线路\(i + 1)", episodes: eps)
         }.filter { !$0.episodes.isEmpty }
+        .sorted { a, b in
+            // m3u8 直链线路优先（分享页线路 AVPlayer 播不了）
+            let am = a.name.lowercased().contains("m3u8") || (a.episodes.first?.url.contains(".m3u8") ?? false)
+            let bm = b.name.lowercased().contains("m3u8") || (b.episodes.first?.url.contains(".m3u8") ?? false)
+            return am && !bm
+        }
     }
 }
 
