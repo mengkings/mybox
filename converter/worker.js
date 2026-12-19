@@ -19,7 +19,7 @@ async function imgDomain() {
   try { return "https://" + (await fj(`${JP}/api/resourceDomainConfig`, 3600)).data.imgDomain.split(",")[0].trim(); }
   catch { return "https://img.cqkgy.com"; }
 }
-async function vod(it, detail = false) {
+async function vod(it, detail = false, base = "") {
   let pic = it.tvimg || it.path || it.thumbnail || "";
   if (pic && !pic.startsWith("http")) pic = (await imgDomain()) + pic;
   const v = { vod_id: it.id, vod_name: it.title || "", vod_pic: pic,
@@ -29,8 +29,13 @@ async function vod(it, detail = false) {
   if (detail) {
     const froms = [], groups = [];
     for (const src of it.source_list_source || []) {
-      const eps = (src.source_list || []).map((s, i) =>
-        (s.url || "").startsWith("http") ? `${s.name || "第" + (i + 1) + "集"}$${s.url}` : null).filter(Boolean);
+      const eps = (src.source_list || []).map((s, i) => {
+        let u = s.url || "";
+        if (!u.startsWith("http")) return null;
+        // 分享页 AVPlayer 播不了（403），改走本服务 /parse 提取 m3u8
+        if (u.includes("/share/") && base) u = `${base}/parse?url=${encodeURIComponent(u)}`;
+        return `${s.name || "第" + (i + 1) + "集"}$${u}`;
+      }).filter(Boolean);
       if (eps.length) { froms.push(src.name || "线路"); groups.push(eps.join("#")); }
     }
     const order = groups.map((g, i) => i).sort((a, b) => groups[a].includes(".m3u8") ? -1 : 1);
@@ -71,24 +76,46 @@ export default {
       if (url.pathname === "/" || url.pathname === "/health")
         return json({ ok: true, service: "mybox-converter", config: `${base}/config.json` });
       if (url.pathname === "/config.json") {
-        const sites = [
+        const jp = [
           { key: "jp_feimao", name: "肥猫┃荐片┃云转换", type: 1, api: `${base}/cms/jianpian`, searchable: 1, quickSearch: 1 },
           { key: "jp_wex", name: "王二小┃贱片┃云转换", type: 1, api: `${base}/cms/jianpian`, searchable: 1, quickSearch: 1 }];
-        let lives = [];
+        let sites = [], lives = [];
         try {
           const self = await fj(SELF, 1800);
-          sites.push(...(self.sites || []).filter(s => s.type === 0 || s.type === 1));
+          const pref = ["百度", "红牛", "360", "茅台", "量子"];
+          const coll = (self.sites || []).filter(s => s.type === 0 || s.type === 1)
+            .sort((a, b) => {
+              const ia = pref.findIndex(p => (a.name || "").includes(p));
+              const ib = pref.findIndex(p => (b.name || "").includes(p));
+              return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+            });
+          // 验通采集站排前作默认，云转换荐片随后
+          sites = [...coll, ...jp];
           lives = self.lives || [];
-        } catch {}
+        } catch { sites = jp; }
         return json({ sites, lives });
       }
       if (url.pathname === "/cms/jianpian") {
         if (q.get("ids")) {
           const d = (await fj(`${JP}/api/video/detailv2?id=${encodeURIComponent(q.get("ids").split(",")[0])}`, 600)).data;
-          return json({ code: 1, msg: "ok", list: d ? [await vod(d, true)] : [] });
+          return json({ code: 1, msg: "ok", list: d ? [await vod(d, true, base)] : [] });
         }
         if (q.get("wd")) return json(await search(q.get("wd")));
         return json(await home(q.get("t") || "1", Number(q.get("pg") || 1)));
+      }
+      if (url.pathname === "/parse") {
+        const target = q.get("url") || "";
+        if (!/^https?:\/\//.test(target)) return json({ code: 0, msg: "bad url" });
+        const r = await fetch(target, { headers: { "User-Agent": UA,
+          Referer: new URL(target).origin + "/", Accept: "text/html,*/*" }, redirect: "follow" });
+        const text = (await r.text()).replace(/\\\//g, "/");
+        const m = text.match(/https?:\/\/[^"'\s<>]+?\.m3u8[^"'\s<>]*/i)
+          || text.match(/["']([^"']+?\.m3u8[^"']*)["']/i);
+        if (!m) return new Response("parse failed: " + r.status,
+          { status: 502, headers: { "Access-Control-Allow-Origin": "*" } });
+        let m3u8 = (m[1] || m[0]).replace(/^["']|["']$/g, "");
+        if (!m3u8.startsWith("http")) m3u8 = new URL(m3u8, target).href;
+        return Response.redirect(m3u8, 302);
       }
       return json({ code: 0, msg: "not found" });
     } catch (e) { return json({ code: 0, msg: String(e), list: [] }); }
