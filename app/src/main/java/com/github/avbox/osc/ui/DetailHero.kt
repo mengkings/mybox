@@ -2,6 +2,7 @@ package com.github.avbox.osc.ui
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
@@ -56,6 +58,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -72,6 +78,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -219,6 +226,10 @@ internal fun DetailHero(
     onFollow: () -> Unit,
     vm: DetailViewModel,
     rollPaused: Boolean = false,
+    sourceName: String? = null,
+    lineName: String? = null,
+    onSourceClick: () -> Unit = {},
+    onLineClick: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -259,47 +270,128 @@ internal fun DetailHero(
                 .heightIn(min = configuration.screenHeightDp.dp)
                 .clipToBounds(),
         ) {
-            DetailHeroTopActions(
-                collected = collected,
-                onBack = onBack,
-                onCollect = onCollect,
-                fallbackColor = circleColor,
-            )
-            Column(
+            // Music / cast / follow stay reachable at the top end; the
+            // screenshot layout itself carries source / line / collect pills.
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility)
+                    .padding(end = 32.dp, top = 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                HeroCircleButton(
+                    iconRes = R.drawable.ic_detail_music_player,
+                    contentDescription = stringResource(R.string.detail_music_player),
+                    selected = false,
+                    onClick = onMusic,
+                )
+                HeroCircleButton(
+                    iconRes = R.drawable.ic_detail_cast,
+                    contentDescription = stringResource(R.string.common_cast),
+                    selected = false,
+                    onClick = onCast,
+                )
+                HeroCircleButton(
+                    iconRes = R.drawable.ic_tab_following,
+                    contentDescription = stringResource(R.string.tab_following),
+                    selected = followed,
+                    onClick = onFollow,
+                )
+            }
+            Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
-                    .padding(
-                        start = HeroContentHorizontalPadding,
-                        end = HeroContentHorizontalPadding,
-                        bottom = HeroFlatBottomPadding,
-                    ),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                    .padding(start = 32.dp, end = 32.dp, bottom = 28.dp),
+                horizontalArrangement = Arrangement.spacedBy(28.dp),
+                verticalAlignment = Alignment.Bottom,
             ) {
-                DetailHeroTitle(
-                    vm = vm,
-                    title = title,
-                    altTitle = altTitle,
-                    year = year,
-                    widthFraction = HeroFlatLogoWidthFraction,
-                    color = captionColor,
-                )
-                DetailHeroInfoBlock(
-                    ratingText = ratingText,
-                    metaTail = metaTail,
-                    descriptionText = descriptionText,
-                    descriptionExpanded = descriptionExpanded,
-                    onToggleDescription = { descriptionExpanded = !descriptionExpanded },
-                    onPlay = onPlay,
-                    followed = followed,
-                    onMusic = onMusic,
-                    onCast = onCast,
-                    onFollow = onFollow,
-                    captionColor = captionColor,
-                    flat = true,
-                    modifier = Modifier.padding(top = HeroContentTopPadding),
-                )
+                Column(modifier = Modifier.weight(0.42f)) {
+                    DetailHeroTitle(
+                        vm = vm,
+                        title = title,
+                        altTitle = altTitle,
+                        year = year,
+                        widthFraction = 0.72f,
+                        color = captionColor,
+                        alignStart = true,
+                    )
+                    if (metaTail.isNotEmpty()) {
+                        Text(
+                            text = metaTail,
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = captionColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 14.dp),
+                        )
+                    }
+                    if (ratingText != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(top = 6.dp),
+                        ) {
+                            Text(
+                                text = "TMDB",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF7ADCC6),
+                            )
+                            Text(
+                                text = ratingText,
+                                fontSize = 21.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = captionColor,
+                                modifier = Modifier.padding(start = 8.dp),
+                            )
+                        }
+                    }
+                    FlatPlayCapsule(onPlay = onPlay, modifier = Modifier.padding(top = 22.dp))
+                    Row(
+                        modifier = Modifier.padding(top = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        FlatGlassPill(
+                            iconRes = R.drawable.ic_detail_switch_source,
+                            text = sourceName?.takeIf { it.isNotBlank() }
+                                ?: stringResource(R.string.detail_switch_source),
+                            onClick = onSourceClick,
+                            modifier = Modifier.weight(1.35f),
+                        )
+                        FlatGlassPill(
+                            iconRes = R.drawable.ic_detail_line,
+                            text = lineName?.takeIf { it.isNotBlank() }
+                                ?: stringResource(R.string.detail_line),
+                            onClick = onLineClick,
+                            modifier = Modifier.weight(1f),
+                        )
+                        FlatGlassPill(
+                            iconRes = if (collected) R.drawable.ic_tab_collect_filled else R.drawable.ic_tab_collect,
+                            text = stringResource(R.string.common_collect),
+                            onClick = onCollect,
+                            modifier = Modifier.weight(0.72f),
+                        )
+                    }
+                }
+                if (!descriptionText.isNullOrEmpty()) {
+                    Text(
+                        text = descriptionText,
+                        fontSize = 18.sp,
+                        lineHeight = 27.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = captionColor.copy(alpha = 0.94f),
+                        maxLines = if (descriptionExpanded) Int.MAX_VALUE else 4,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(0.58f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { descriptionExpanded = !descriptionExpanded },
+                    )
+                } else {
+                    Spacer(Modifier.weight(0.58f))
+                }
             }
         }
         return
@@ -393,6 +485,96 @@ internal fun DetailHero(
                 top = HeroContentTopPadding,
                 bottom = HeroContentBottomPadding,
             ),
+        )
+    }
+}
+
+
+@Composable
+private fun FlatPlayCapsule(onPlay: () -> Unit, modifier: Modifier = Modifier) {
+    var focused by remember { mutableStateOf(false) }
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
+    val shape = RoundedCornerShape(percent = 50)
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(64.dp)
+            .scale(if (focused) 1.02f else 1f)
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        Color.White.copy(alpha = if (focused) 1f else 0.92f),
+                        Color(0xFFD9E4EC).copy(alpha = if (focused) 1f else 0.88f),
+                    ),
+                ),
+            )
+            .border(if (focused) 3.dp else 1.dp, Color.White, shape)
+            .focusRequester(focusRequester)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onPlay),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.player_ic_play),
+            contentDescription = null,
+            tint = Color.Black,
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .padding(start = 28.dp)
+                .size(24.dp),
+        )
+        Text(
+            text = stringResource(R.string.common_play),
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Medium,
+            color = Color.Black,
+        )
+    }
+}
+
+@Composable
+private fun FlatGlassPill(
+    iconRes: Int,
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(percent = 50)
+    val contentColor = if (focused) Color.Black else Color.White
+    Row(
+        modifier = modifier
+            .height(56.dp)
+            .scale(if (focused) 1.03f else 1f)
+            .clip(shape)
+            .background(if (focused) Color.White else Color.Black.copy(alpha = 0.45f))
+            .border(
+                if (focused) 3.dp else 1.dp,
+                if (focused) Color.White else Color.White.copy(alpha = 0.28f),
+                shape,
+            )
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = null,
+            tint = contentColor,
+            modifier = Modifier.size(22.dp),
+        )
+        Text(
+            text = text,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.Medium,
+            color = contentColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 8.dp),
         )
     }
 }
@@ -565,7 +747,7 @@ private fun HeroCircleButton(
 
 @Composable
 private fun DetailHeroTitle(vm: DetailViewModel, title: String, altTitle: String?, year: Int,
-                            widthFraction: Float, color: Color) {
+                            widthFraction: Float, color: Color, alignStart: Boolean = false) {
     val epoch by TmdbImages.configEpoch.collectAsState()
     LaunchedEffect(vm, title, altTitle, year, epoch) {
         vm.ensureTmdbLogo(title, altTitle, year)
@@ -581,20 +763,21 @@ private fun DetailHeroTitle(vm: DetailViewModel, title: String, altTitle: String
     }
     val logo = logoPath
     if (logo == null) {
-        if (waitExpired) DetailHeroTitleText(title, color)
+        if (waitExpired) DetailHeroTitleText(title, color, alignStart)
     } else if (logo.isEmpty()) {
-        DetailHeroTitleText(title, color)
+        DetailHeroTitleText(title, color, alignStart)
     } else {
         Box(
             modifier = Modifier
                 .fillMaxWidth(widthFraction)
-                .height(HeroLogoHeight),
-            contentAlignment = Alignment.Center,
+                .height(if (alignStart) 140.dp else HeroLogoHeight),
+            contentAlignment = if (alignStart) Alignment.CenterStart else Alignment.Center,
         ) {
             AsyncImage(
                 model = TmdbImages.logoUrl(logo),
                 contentDescription = title,
                 contentScale = ContentScale.Fit,
+                alignment = if (alignStart) Alignment.CenterStart else Alignment.Center,
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -602,13 +785,13 @@ private fun DetailHeroTitle(vm: DetailViewModel, title: String, altTitle: String
 }
 
 @Composable
-private fun DetailHeroTitleText(title: String, color: Color) {
+private fun DetailHeroTitleText(title: String, color: Color, alignStart: Boolean = false) {
     Text(
         text = title,
         style = MaterialTheme.typography.headlineSmall,
         fontWeight = FontWeight(800),
         color = color,
-        textAlign = TextAlign.Center,
+        textAlign = if (alignStart) TextAlign.Start else TextAlign.Center,
         maxLines = 2,
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier.fillMaxWidth(),

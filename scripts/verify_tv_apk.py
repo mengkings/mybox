@@ -21,7 +21,7 @@ badging = dump("badging", str(args.apk))
 manifest = dump("xmltree", str(args.apk), "AndroidManifest.xml")
 (args.output / "badging.txt").write_text(badging, encoding="utf-8")
 (args.output / "manifest.txt").write_text(manifest, encoding="utf-8")
-assert "package: name='com.github.avbox.osc.tv'" in badging
+assert "package: name='com.mengwei.mybox'" in badging
 assert "launchable-activity: name='com.github.avbox.osc.ui.tv.TvHomeActivity'" in badging
 assert re.search(r"screenOrientation[^\n]*0x0", manifest)
 assert "android.software.leanback" in manifest

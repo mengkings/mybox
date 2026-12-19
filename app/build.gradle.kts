@@ -1,6 +1,7 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
-val isCatTvTvBuild = providers.gradleProperty("CATTV_TV_BUILD").map(String::toBoolean).getOrElse(false)
+val isMyBoxTvBuild = providers.gradleProperty("MYBOX_TV_BUILD").map(String::toBoolean).getOrElse(false)
+val myBoxAbi = providers.gradleProperty("MYBOX_ABI").orNull ?: if (isMyBoxTvBuild) "armeabi-v7a" else "arm64-v8a"
 
 plugins {
     alias(libs.plugins.android.application)
@@ -15,25 +16,25 @@ android {
     ndkVersion = libs.versions.ndk.get()
 
     defaultConfig {
-        applicationId = if (isCatTvTvBuild) "com.github.avbox.osc.tv" else "com.github.avbox.osc"
+        applicationId = "com.mengwei.mybox"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
         // Release workflow supplies version values; local debug keeps current defaults.
-        versionCode = (project.findProperty("CATTV_VERSION_CODE") as String?)?.toIntOrNull() ?: if (isCatTvTvBuild) 67 else 37
-        versionName = (project.findProperty("CATTV_VERSION_NAME") as String?) ?: if (isCatTvTvBuild) "1.3.2-TV-SourcePreview" else "1.3.3"
-        buildConfigField("Boolean", "TV_MODE", isCatTvTvBuild.toString())
-        val tmdbKey = if (isCatTvTvBuild) providers.environmentVariable("CATTV_BUILTIN_TMDB_KEY").orElse("").get().trim() else ""
+        versionCode = (project.findProperty("MYBOX_VERSION_CODE") as String?)?.toIntOrNull() ?: 100
+        versionName = (project.findProperty("MYBOX_VERSION_NAME") as String?) ?: "1.0.0"
+        buildConfigField("Boolean", "TV_MODE", isMyBoxTvBuild.toString())
+        val tmdbKey = if (isMyBoxTvBuild) providers.environmentVariable("MYBOX_BUILTIN_TMDB_KEY").orElse("").get().trim() else ""
         require(tmdbKey.isEmpty() || tmdbKey.matches(Regex("[a-fA-F0-9]{32}"))) { "Invalid TMDB v3 key format" }
         buildConfigField("String", "TV_TMDB_KEY", "\"$tmdbKey\"")
-        manifestPlaceholders["supportsPip"] = (!isCatTvTvBuild).toString()
-        manifestPlaceholders["tvOnly"] = isCatTvTvBuild.toString()
-        manifestPlaceholders["screenOrientation"] = if (isCatTvTvBuild) "landscape" else "unspecified"
-        manifestPlaceholders["launcherActivity"] = if (isCatTvTvBuild) ".ui.tv.TvHomeActivity" else ".ui.MainActivity"
-        manifestPlaceholders["launcherTheme"] = if (isCatTvTvBuild) "@style/TvTheme" else "@style/AppTheme.Splash"
-        manifestPlaceholders["appBanner"] = if (isCatTvTvBuild) "@drawable/cattv_tv_banner" else "@mipmap/ic_launcher"
+        manifestPlaceholders["supportsPip"] = (!isMyBoxTvBuild).toString()
+        manifestPlaceholders["tvOnly"] = isMyBoxTvBuild.toString()
+        manifestPlaceholders["screenOrientation"] = if (isMyBoxTvBuild) "landscape" else "unspecified"
+        manifestPlaceholders["launcherActivity"] = if (isMyBoxTvBuild) ".ui.tv.TvHomeActivity" else ".ui.MainActivity"
+        manifestPlaceholders["launcherTheme"] = if (isMyBoxTvBuild) "@style/TvTheme" else "@style/AppTheme.Splash"
+        manifestPlaceholders["appBanner"] = if (isMyBoxTvBuild) "@drawable/mybox_tv_banner" else "@mipmap/ic_launcher"
         multiDexEnabled = true
         ndk {
-            abiFilters += if (isCatTvTvBuild) setOf("armeabi-v7a") else setOf("arm64-v8a")
+            abiFilters += setOf(myBoxAbi)
         }
     }
 
@@ -51,11 +52,11 @@ android {
     }
 
     sourceSets {
-        if (isCatTvTvBuild) getByName("test").java.directories += "src/tvTest/java"
+        if (isMyBoxTvBuild) getByName("test").java.directories += "src/tvTest/java"
         getByName("main") {
             java.directories += "src/python/java"
-            if (isCatTvTvBuild) java.directories += "src/tv/java"
-            if (isCatTvTvBuild) res.directories += "src/tv/res"
+            if (isMyBoxTvBuild) java.directories += "src/tv/java"
+            if (isMyBoxTvBuild) res.directories += "src/tv/res"
         }
     }
 
@@ -132,13 +133,13 @@ ksp {
 androidComponents {
     onVariants { variant ->
         variant.outputs.forEach { output ->
-            output.outputFileName.set("AVBox_${variant.buildType}.apk")
+            output.outputFileName.set("mybox_${variant.buildType}.apk")
         }
     }
 }
 
 dependencies {
-    if (isCatTvTvBuild) implementation(libs.androidx.leanback)
+    if (isMyBoxTvBuild) implementation(libs.androidx.leanback)
     api(fileTree("libs") { include("*.jar", "*.aar") })
 
     implementation(libs.nanohttpd)
@@ -165,7 +166,7 @@ dependencies {
     }
     // MMKV 2.x intentionally drops 32-bit support. Keep phone builds on 2.x;
     // the dedicated TV armeabi-v7a build must use the 1.3.x LTS line.
-    if (isCatTvTvBuild) {
+    if (isMyBoxTvBuild && myBoxAbi == "armeabi-v7a") {
         implementation("com.tencent:mmkv:1.3.14")
     } else {
         implementation(libs.mmkv)

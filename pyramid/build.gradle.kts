@@ -10,8 +10,10 @@ android {
     defaultConfig {
         minSdk = libs.versions.minSdk.get().toInt()
         ndk {
-            abiFilters += if (providers.gradleProperty("CATTV_TV_BUILD").orNull == "true")
-                setOf("armeabi-v7a") else setOf("arm64-v8a")
+            abiFilters += setOf(
+                providers.gradleProperty("MYBOX_ABI").orNull
+                    ?: if (providers.gradleProperty("MYBOX_TV_BUILD").orNull == "true") "armeabi-v7a" else "arm64-v8a"
+            )
         }
     }
 

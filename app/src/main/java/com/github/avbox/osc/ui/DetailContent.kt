@@ -19,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,6 +36,7 @@ import com.github.avbox.osc.R
 import com.github.avbox.osc.api.ApiConfig
 import com.github.avbox.osc.data.FollowDays
 import com.github.avbox.osc.ui.components.FollowReminderSheet
+import kotlinx.coroutines.launch
 
 internal val HeroScrollFadeDistance = 300.dp
 
@@ -68,6 +70,7 @@ internal fun DetailContent(
     val currentSource = ApiConfig.get().getSource(vm.firstsourceKey)
     val displaySourceName = currentSource?.name ?: vm.firstsourceKey
     val heroRollPaused by vm.fullScreen.collectAsState()
+    val scope = rememberCoroutineScope()
 
     LazyColumn(
         state = listState,
@@ -96,6 +99,19 @@ internal fun DetailContent(
                 onFollow = { followScheduleOpen = true },
                 vm = vm,
                 rollPaused = heroRollPaused,
+                sourceName = displaySourceName,
+                lineName = currentFlag,
+                onSourceClick = {
+                    val index = 1 + (if (episodes.isNotEmpty()) 1 else 0) + (if (flags.isNotEmpty()) 1 else 0)
+                    scope.launch { listState.animateScrollToItem(index) }
+                },
+                onLineClick = {
+                    if (flags.size > 1) {
+                        val current = flags.indexOfFirst { it.name == currentFlag }
+                        val next = flags[(current + 1).mod(flags.size)]
+                        vm.onFlagClick(next.name ?: "")
+                    }
+                },
             )
         }
 

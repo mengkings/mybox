@@ -51,25 +51,25 @@ internal class TvCardPresenter(
             isFocusable = true
             isFocusableInTouchMode = true
             setPadding(dp(3), dp(3), dp(3), dp(3))
-            layoutParams = ViewGroup.LayoutParams(dp(196), ViewGroup.LayoutParams.WRAP_CONTENT)
+            layoutParams = ViewGroup.LayoutParams(dp(168), ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         val image = ImageView(parent.context).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(Color.TRANSPARENT) }
+            background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(0xFF1A1D24.toInt()) }
             clipToOutline = true
             isDuplicateParentStateEnabled = true
-            foreground = tvFocusBackground(dp(10), 0xFFE50914.toInt())
+            foreground = tvFocusBackground(dp(12), Color.WHITE)
         }
         val title = TextView(parent.context).apply {
             setTextColor(0xCCFFFFFF.toInt())
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, dp(18).toFloat())
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, dp(17).toFloat())
             gravity = Gravity.CENTER
             maxLines = 1
             minLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
             setPadding(dp(4), dp(7), dp(4), dp(4))
         }
-        root.addView(image, LinearLayout.LayoutParams(-1, dp(294)))
+        root.addView(image, LinearLayout.LayoutParams(-1, dp(112)))
         root.addView(title, LinearLayout.LayoutParams(-1, -2))
         return Card(root, image, title)
     }

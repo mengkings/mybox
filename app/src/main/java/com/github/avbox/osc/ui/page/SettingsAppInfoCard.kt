@@ -54,7 +54,7 @@ internal fun AppInfoHeaderCard(versionName: String) {
                 contentAlignment = Alignment.Center,
             ) {
                 Image(
-                    painter = painterResource(R.drawable.cattv_logo_clear),
+                    painter = painterResource(R.drawable.mybox_logo),
                     contentDescription = null,
                     modifier = Modifier.size(68.dp),
                     contentScale = ContentScale.Fit,
@@ -63,7 +63,7 @@ internal fun AppInfoHeaderCard(versionName: String) {
             Spacer(Modifier.width(20.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                  text = "CatTV",
+                  text = "mybox",
                     style = MaterialTheme.typography.headlineMedium,
                     fontSize = 24.sp,
                     fontWeight = FontWeight.Bold,

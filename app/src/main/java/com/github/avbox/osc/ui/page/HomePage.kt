@@ -208,7 +208,7 @@ fun HomePage(
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    val capsuleLogo = remember { ContextCompat.getDrawable(context, R.drawable.cattv_logo_clear) }
+                    val capsuleLogo = remember { ContextCompat.getDrawable(context, R.drawable.mybox_logo) }
                     Box(
                         modifier = Modifier
                             .size(26.dp)

@@ -6,6 +6,8 @@ import android.content.Intent
 import android.graphics.Color
 import android.view.Gravity
 import android.view.View
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
 import android.widget.*
 import androidx.appcompat.app.AlertDialog
 import androidx.activity.OnBackPressedCallback
@@ -46,13 +48,10 @@ class TvHomeActivity : BaseActivity() {
     private lateinit var navigation: LinearLayout
     private lateinit var categoryNavigation: LinearLayout
     private var categoryKeys: List<String> = emptyList()
+    private lateinit var liveButton: View
+    private val categoryChips = mutableListOf<TextView>()
     private var section = 0
     private var selectedSort: String? = null
-
-    override fun onResume() {
-        super.onResume()
-        cattv.update.TvUpdate.check(this)
-    }
 
     override fun keepStatusBarHidden() = true
 
@@ -63,32 +62,20 @@ class TvHomeActivity : BaseActivity() {
         hero = TvHeroView(this, lifecycleScope)
         root.addView(hero, FrameLayout.LayoutParams(-1, -1))
         navigation = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        navigation.addView(navAction("⌂") { showRecommended() }, LinearLayout.LayoutParams(dp(56), dp(64)))
-        listOf(6 to R.string.tv_ui_008, 1 to R.string.tv_ui_003, 2 to R.string.tv_ui_004, 3 to R.string.tv_ui_005, 4 to R.string.tv_ui_006, 5 to R.string.tv_ui_007, 7 to R.string.tv_ui_009).forEach { (index, resource) ->
-            val text = getString(resource)
-            navigation.addView(navAction(text) {
-                when (index) {
-                    0 -> { section = 0; rails.clear(); rowAdapter.clear(); renderHome() }
-                    1 -> showSearch()
-                    2 -> { section = 2; showRecords() }
-                    3 -> { section = 3; showRecords() }
-                    4 -> showSources()
-                    5 -> showSites()
-                    6 -> startActivity(Intent(this, LivePlayActivity::class.java))
-                    7 -> TvSettingsDialog(this,
-                        onSources = { showSources() },
-                        onTmdb = { TvTmdbDialog(this, config).show() },
-                        onLiveSources = { showSources(false) },
-                        sourceAddress = { vod -> if (vod) config.activeUrl.value else config.liveActiveUrl.value },
-                        editSource = { vod -> showSourcePairing(vod, { showSources(vod) }, config::commitAdd) },
-                    ).show()
-                    8 -> { section = 0; home.reload() }
-                }
-            }, LinearLayout.LayoutParams(-2, dp(64)).apply { rightMargin = dp(30) })
-        }
-        root.addView(navigation, FrameLayout.LayoutParams(-1, dp(76), Gravity.TOP).apply {
+        liveButton = livePill { startActivity(Intent(this, LivePlayActivity::class.java)) }
+        navigation.addView(liveButton, LinearLayout.LayoutParams(dp(132), dp(44)))
+        navigation.addView(View(this), LinearLayout.LayoutParams(0, dp(44), 1f))
+        navigation.addView(iconButton(R.drawable.ic_tv_search, getString(R.string.tv_ui_003)) { showSearch() },
+            LinearLayout.LayoutParams(dp(52), dp(44)).apply { rightMargin = dp(12) })
+        navigation.addView(iconButton(R.drawable.ic_tab_collect, getString(R.string.tv_ui_005)) {
+            section = 3; showRecords()
+        }, LinearLayout.LayoutParams(dp(52), dp(44)).apply { rightMargin = dp(12) })
+        navigation.addView(iconButton(R.drawable.ic_tv_sliders, getString(R.string.tv_ui_009)) { showTopMenu() },
+            LinearLayout.LayoutParams(dp(52), dp(44)))
+        root.addView(navigation, FrameLayout.LayoutParams(-1, dp(84), Gravity.TOP).apply {
             leftMargin = dp(32)
             rightMargin = dp(32)
+            topMargin = dp(6)
         })
         val bottom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         categoryNavigation = LinearLayout(this).apply {
@@ -100,7 +87,7 @@ class TvHomeActivity : BaseActivity() {
             isFocusable = false
             addView(categoryNavigation)
         }
-        bottom.addView(categories, LinearLayout.LayoutParams(-1, dp(48)))
+        bottom.addView(categories, LinearLayout.LayoutParams(-1, dp(46)))
         status = label(getString(R.string.tv_ui_011), 16f)
         status.setPadding(dp(32), 0, dp(32), 0)
         status.setTextColor(Color.argb(165, 255, 255, 255))
@@ -108,7 +95,7 @@ class TvHomeActivity : BaseActivity() {
         bottom.addView(status, LinearLayout.LayoutParams(-1, 0))
         val frame = FrameLayout(this).apply { id = View.generateViewId() }
         bottom.addView(frame, LinearLayout.LayoutParams(-1, 0, 1f))
-        root.addView(bottom, FrameLayout.LayoutParams(-1, dp(400), Gravity.BOTTOM))
+        root.addView(bottom, FrameLayout.LayoutParams(-1, dp(240), Gravity.BOTTOM))
         setContentView(root)
         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R &&
             !PermissionHelper.isStorageGranted(this)) {
@@ -123,9 +110,9 @@ class TvHomeActivity : BaseActivity() {
         }
         rows.setOnItemViewSelectedListener { _, item, rowHolder, _ ->
             (rowHolder as? ListRowPresenter.ViewHolder)?.gridView?.apply {
-                setPadding(dp(32), dp(14), dp(32), dp(12))
+                setPadding(dp(32), dp(12), dp(32), dp(8))
                 clipToPadding = false
-                horizontalSpacing = dp(16)
+                horizontalSpacing = dp(18)
             }
             if (item is Movie.Video) hero.bind(item)
         }
@@ -161,13 +148,13 @@ class TvHomeActivity : BaseActivity() {
                     rails.clear()
                     rowAdapter.clear()
                     renderHome()
-                    navigation.getChildAt(1).requestFocus()
-                } else if (!navigation.hasFocus()) navigation.getChildAt(1).requestFocus()
+                    liveButton.requestFocus()
+                } else if (!navigation.hasFocus()) liveButton.requestFocus()
                 else AlertDialog.Builder(this@TvHomeActivity).setMessage(getString(R.string.tv_ui_012))
                     .setPositiveButton(getString(R.string.tv_ui_013)) { _, _ -> finish() }.setNegativeButton(getString(R.string.tv_ui_014), null).show()
             }
         })
-        navigation.getChildAt(1).requestFocus()
+        liveButton.requestFocus()
         intent.getStringExtra("tv_search")?.let(::startSearch)
     }
 
@@ -236,14 +223,15 @@ class TvHomeActivity : BaseActivity() {
         if (categoryKeys != keys) {
             categoryKeys = keys
             categoryNavigation.removeAllViews()
+            categoryChips.clear()
             if (recommended.isNotEmpty()) {
                 categoryNavigation.addView(action(getString(R.string.tv_ui_030), ::showRecommended),
-                    LinearLayout.LayoutParams(-2, dp(40)).apply { rightMargin = dp(14) })
+                    LinearLayout.LayoutParams(-2, dp(38)).apply { rightMargin = dp(12) })
             }
             sorts.forEach { sort ->
                 categoryNavigation.addView(action(sort.name.orEmpty()) {
                     openCategory(sort.id.orEmpty())
-                }, LinearLayout.LayoutParams(-2, dp(40)).apply { rightMargin = dp(14) })
+                }, LinearLayout.LayoutParams(-2, dp(38)).apply { rightMargin = dp(12) })
             }
         }
         val firstPartition = home.partitions.value.firstOrNull { it.videos.isNotEmpty() }
@@ -350,6 +338,7 @@ class TvHomeActivity : BaseActivity() {
         for (i in 0 until categoryNavigation.childCount) {
             categoryNavigation.getChildAt(i).isSelected = i == index
         }
+        refreshCategoryChips()
     }
 
     private fun openCategory(id: String) {
@@ -487,43 +476,136 @@ class TvHomeActivity : BaseActivity() {
         gravity = Gravity.CENTER_VERTICAL
     }
 
-    private fun action(value: String, click: () -> Unit) = label(value, 16f).apply {
-        gravity = Gravity.CENTER
-        setPadding(dp(18), 0, dp(18), 0)
-        isFocusable = true
-        isClickable = true
-        background = android.graphics.drawable.StateListDrawable().apply {
-            fun pill(focused: Boolean, selected: Boolean = false) = android.graphics.drawable.GradientDrawable().apply {
-                cornerRadius = dp(22).toFloat()
-                setColor(Color.TRANSPARENT)
-                if (focused || selected) setStroke(dp(2), if (focused) 0xFFE50914.toInt() else 0x66E50914)
+    private fun pillBackground(focused: Boolean, selected: Boolean): GradientDrawable =
+        GradientDrawable().apply {
+            cornerRadius = dp(999).toFloat()
+            when {
+                focused -> setColor(Color.WHITE)
+                selected -> setColor(0xFFB9B9B9.toInt())
+                else -> {
+                    setColor(0x59000000)
+                    setStroke(dp(1), 0x2EFFFFFF)
+                }
             }
-            addState(intArrayOf(android.R.attr.state_focused), pill(true))
-            addState(intArrayOf(android.R.attr.state_selected), pill(false, true))
-            addState(intArrayOf(), pill(false))
         }
-        setOnClickListener { click() }
+
+    private fun refreshCategoryChips() {
+        categoryChips.forEach { chip ->
+            chip.setTextColor(if (chip.isFocused || chip.isSelected) Color.BLACK else Color.WHITE)
+        }
     }
 
-    private fun navAction(value: String, click: () -> Unit): View {
-        val root = FrameLayout(this).apply { isFocusable = true; isClickable = true }
-        val text = label(value, 20f).apply {
-            gravity = Gravity.CENTER
-            setPadding(dp(12), 0, dp(12), 0)
-            alpha = .72f
+    private fun action(value: String, click: () -> Unit) = label(value, 17f).apply {
+        gravity = Gravity.CENTER
+        setPadding(dp(20), 0, dp(20), 0)
+        isFocusable = true
+        isClickable = true
+        background = StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_focused, android.R.attr.state_selected), pillBackground(true, true))
+            addState(intArrayOf(android.R.attr.state_focused), pillBackground(true, false))
+            addState(intArrayOf(android.R.attr.state_selected), pillBackground(false, true))
+            addState(intArrayOf(), pillBackground(false, false))
         }
-        val indicator = View(this).apply { setBackgroundColor(Color.WHITE); visibility = View.INVISIBLE }
-        root.addView(text, FrameLayout.LayoutParams(-2, -1, Gravity.CENTER))
-        root.addView(indicator, FrameLayout.LayoutParams(dp(24), dp(3), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-            bottomMargin = dp(8)
-        })
+        setOnFocusChangeListener { _, _ -> refreshCategoryChips() }
+        setOnClickListener { click() }
+        categoryChips.add(this)
+    }
+
+    private fun livePill(click: () -> Unit): View {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isFocusable = true
+            isClickable = true
+            contentDescription = getString(R.string.tv_ui_008)
+            background = StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_focused), pillBackground(true, false))
+                addState(intArrayOf(), pillBackground(false, false))
+            }
+            setPadding(dp(4), dp(4), dp(18), dp(4))
+        }
+        val badge = FrameLayout(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(0x66FFFFFF)
+            }
+        }
+        badge.addView(ImageView(this).apply {
+            setImageResource(R.drawable.mybox_logo)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+        }, FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER))
+        root.addView(badge, LinearLayout.LayoutParams(dp(36), dp(36)))
+        val text = label("LIVE", 17f).apply {
+            gravity = Gravity.CENTER
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setPadding(dp(12), 0, 0, 0)
+        }
+        root.addView(text, LinearLayout.LayoutParams(-2, -1))
         root.setOnFocusChangeListener { _, focused ->
-            text.alpha = if (focused) 1f else .72f
-            text.setTypeface(null, if (focused) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
-            indicator.visibility = if (focused) View.VISIBLE else View.INVISIBLE
+            text.setTextColor(if (focused) Color.BLACK else Color.WHITE)
         }
         root.setOnClickListener { click() }
         return root
+    }
+
+    private fun iconButton(iconRes: Int, description: String, click: () -> Unit): View {
+        val root = FrameLayout(this).apply {
+            isFocusable = true
+            isClickable = true
+            contentDescription = description
+            background = StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_focused), pillBackground(true, false))
+                addState(intArrayOf(), pillBackground(false, false))
+            }
+        }
+        val icon = ImageView(this).apply {
+            setImageResource(iconRes)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+        }
+        root.addView(icon, FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
+        root.setOnFocusChangeListener { _, focused ->
+            if (focused) icon.setColorFilter(Color.BLACK) else icon.clearColorFilter()
+        }
+        root.setOnClickListener { click() }
+        return root
+    }
+
+    private fun showSettings() {
+        TvSettingsDialog(this,
+            onSources = { showSources() },
+            onTmdb = { TvTmdbDialog(this, config).show() },
+            onLiveSources = { showSources(false) },
+            sourceAddress = { vod -> if (vod) config.activeUrl.value else config.liveActiveUrl.value },
+            editSource = { vod -> showSourcePairing(vod, { showSources(vod) }, config::commitAdd) },
+        ).show()
+    }
+
+    private fun showTopMenu() {
+        val items = arrayOf(
+            getString(R.string.tv_ui_039),
+            getString(R.string.tv_ui_040),
+            getString(R.string.tv_ui_006),
+            getString(R.string.tv_settings_live),
+            getString(R.string.tv_ui_007),
+            getString(R.string.tv_pair_title),
+            getString(R.string.tv_ui_009),
+            getString(R.string.tv_settings_artwork),
+            getString(R.string.tv_ui_010),
+        )
+        AlertDialog.Builder(this).setTitle(getString(R.string.tv_ui_009))
+            .setItems(items) { _, index ->
+                when (index) {
+                    0 -> { section = 2; showRecords() }
+                    1 -> { section = 3; showRecords() }
+                    2 -> showSources()
+                    3 -> showSources(false)
+                    4 -> showSites()
+                    5 -> showSourcePairing(true, { showSources(true) }, config::commitAdd)
+                    6 -> showSettings()
+                    7 -> TvTmdbDialog(this, config).show()
+                    8 -> { section = 0; rails.clear(); rowAdapter.clear(); home.reload(); renderHome() }
+                }
+            }.setNegativeButton(getString(R.string.tv_ui_014), null).show()
     }
 
     internal fun dp(value: Int): Int = (value * tvLayoutScale(this)).toInt()

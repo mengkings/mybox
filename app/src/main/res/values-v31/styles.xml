@@ -2,6 +2,6 @@
 <resources>
     <style name="AppTheme.Splash" parent="AppTheme.NoActionBar">
         <item name="android:windowSplashScreenBackground">@color/window_background</item>
-       <item name="android:windowSplashScreenAnimatedIcon">@drawable/cattv_launcher_foreground</item>
+       <item name="android:windowSplashScreenAnimatedIcon">@drawable/mybox_launcher_foreground</item>
     </style>
 </resources>

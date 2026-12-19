@@ -24,10 +24,10 @@ internal class TvHeroView(
 ) : FrameLayout(context) {
     private val image = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
     private val nextImage = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; alpha = 0f }
-    private val title = text(58f).apply { setTypeface(null, android.graphics.Typeface.BOLD) }
+    private val title = text(54f).apply { setTypeface(null, android.graphics.Typeface.BOLD) }
     private val logo = ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_START; visibility = GONE }
-    private val metadata = text(18f)
-    private val overview = text(16f).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END }
+    private val metadata = text(21f)
+    private val overview = text(19f).apply { maxLines = 2; setLineSpacing(0f, 1.25f); ellipsize = android.text.TextUtils.TruncateAt.END }
     private var current: String? = null
     private var request: Job? = null
     val hasVideo: Boolean get() = current != null
@@ -37,24 +37,24 @@ internal class TvHeroView(
         addView(nextImage, LayoutParams(-1, -1))
         addView(android.view.View(context).apply {
             background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.BLACK, Color.TRANSPARENT, Color.TRANSPARENT))
+                intArrayOf(0xE6000000.toInt(), 0x99000000.toInt(), 0x33000000, Color.TRANSPARENT))
         }, LayoutParams(-1, -1))
         addView(android.view.View(context).apply {
             background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,
-                intArrayOf(Color.BLACK, Color.TRANSPARENT, Color.TRANSPARENT))
+                intArrayOf(0xF2000000.toInt(), 0xB3000000.toInt(), 0x40000000, Color.TRANSPARENT))
         }, LayoutParams(-1, -1))
         val column = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.BOTTOM
-            setPadding(dp(32), 0, dp(24), dp(22))
+            setPadding(dp(32), 0, dp(16), 0)
             addView(title)
-            addView(logo, LinearLayout.LayoutParams(-1, dp(125)))
+            addView(logo, LinearLayout.LayoutParams(dp(340), dp(150)))
             addView(metadata)
             addView(overview)
         }
-        addView(column, LayoutParams((resources.displayMetrics.widthPixels * .56f).toInt(), -2,
-            Gravity.BOTTOM or Gravity.START).apply { bottomMargin = dp(410) })
-        title.text = "CatTV"
+        addView(column, LayoutParams((resources.displayMetrics.widthPixels * .48f).toInt(), -2,
+            Gravity.BOTTOM or Gravity.START).apply { bottomMargin = dp(256) })
+        title.text = "mybox"
         overview.text = context.getString(R.string.tv_ui_001)
     }
 
@@ -100,15 +100,20 @@ internal class TvHeroView(
             genres.filter { it.isNotBlank() }.take(2).joinToString(" / ").ifBlank { video.type.orEmpty() },
         ).filter { it.isNotBlank() }.distinct()
         val douban = video.doubanScore?.takeIf { it > 0 && it <= 10 }
-        val rating = douban ?: tmdb.takeIf { it > 0 && it <= 10 } ?: return parts.joinToString("  ·  ")
-        val badge = if (douban != null) context.getString(R.string.tv_douban_badge) else "TMDB"
+        val tmdbRating = tmdb.takeIf { it > 0 && it <= 10 }
+        if (douban == null && tmdbRating == null) return parts.joinToString("  ·  ")
         return android.text.SpannableStringBuilder(parts.joinToString("  ·  ")).apply {
-            if (isNotEmpty()) append("  ·  ")
-            val start = length
-            append(badge)
-            setSpan(android.text.style.ForegroundColorSpan(if (douban != null) 0xFFFFAFAF.toInt() else 0xFF7ADCC6.toInt()),
-                start, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            append(" ").append(String.format(java.util.Locale.ROOT, "%.1f", rating))
+            fun badge(label: String, value: Double, color: Int) {
+                if (isNotEmpty()) append("   ")
+                val start = length
+                append(label).append(" ").append(String.format(java.util.Locale.ROOT, "%.1f", value))
+                setSpan(android.text.style.ForegroundColorSpan(color), start, length,
+                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), start, length,
+                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            if (tmdbRating != null) badge("TMDB", tmdbRating, 0xFF7ADCC6.toInt())
+            if (douban != null) badge("✓ " + context.getString(R.string.tv_douban_badge), douban, 0xFFE8A2D8.toInt())
         }
     }
 

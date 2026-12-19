@@ -30,7 +30,7 @@ internal object SourcePairing {
     fun serve(session: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
         fun reply(status: Status, body: String) =
             NanoHTTPD.newFixedLengthResponse(status, "text/html; charset=utf-8",
-                "<!doctype html><html lang='zh'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>CatTV</title>$body</html>")
+                "<!doctype html><html lang='zh'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>mybox</title>$body</html>")
                 .apply {
                     addHeader("Cache-Control", "no-store")
                     addHeader("Referrer-Policy", "no-referrer")
@@ -40,7 +40,7 @@ internal object SourcePairing {
             ?.takeIf { it.expires > android.os.SystemClock.elapsedRealtime() }
             ?: return reply(Status.NOT_FOUND, "<p>二维码已失效，请在电视上重新打开。</p>")
         if (session.method == NanoHTTPD.Method.GET) return reply(Status.OK, """
-            <h1>添加 CatTV 接口</h1>
+            <h1>添加 mybox 接口</h1>
             <form method="post">
             <p><label>类型 <select name="kind"><option value="vod">点播</option><option value="live">直播</option></select></label></p>
             <p><label>名称 <input name="name" maxlength="80"></label></p>
