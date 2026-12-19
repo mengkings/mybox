@@ -28,19 +28,30 @@ internal fun TvHomeActivity.showSourcePairing(defaultVod: Boolean = true, choose
         } else visibility = android.view.View.GONE
     }
     var vod = defaultVod
-    val name = android.widget.EditText(this).apply { setHint(R.string.tv_ui_055); setSingleLine() }
-    val link = android.widget.EditText(this).apply {
-        setHint(R.string.tv_ui_056)
+    fun darkField() = android.widget.EditText(this).apply {
         setSingleLine()
+        setTextColor(Color.WHITE)
+        setHintTextColor(0xFF8FA3B8.toInt())
+        setPadding(dp(16), dp(12), dp(16), dp(12))
+        background = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = dp(10).toFloat()
+            setColor(0xFF232E42.toInt())
+            setStroke(dp(1), 0xFF3D4E6B.toInt())
+        }
+    }
+    val name = darkField().apply { setHint(R.string.tv_ui_055) }
+    val link = darkField().apply {
+        setHint(R.string.tv_ui_056)
         inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
     }
     val kind = TextView(this).apply {
+        setTextColor(Color.WHITE)
         setText(if (vod) R.string.tv_settings_sources else R.string.tv_settings_live)
     }
     val fields = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(20), 0, 0, 0)
-        addView(TextView(context).apply { setText(if (lanReady) R.string.tv_pair_help else R.string.tv_pair_unavailable) })
+        addView(TextView(context).apply { setTextColor(0xFFC7D2E0.toInt()); setText(if (lanReady) R.string.tv_pair_help else R.string.tv_pair_unavailable) })
         addView(kind)
         addView(name)
         addView(link)

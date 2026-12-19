@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
@@ -75,6 +76,7 @@ internal fun EpisodeRow(
     playIndex: Int,
     currentFlag: String?,
 ) {
+    val sidePadding = detailHorizontalPadding()
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -83,7 +85,7 @@ internal fun EpisodeRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 10.dp),
+                .padding(start = sidePadding, end = sidePadding),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             SectionTitleIcon(painterResource(R.drawable.ic_detail_episodes))
@@ -142,7 +144,7 @@ internal fun EpisodeRow(
         }
         LazyRow(
             state = listState,
-            contentPadding = PaddingValues(horizontal = 16.dp),
+            contentPadding = PaddingValues(horizontal = sidePadding),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             itemsIndexed(episodes) { index, ep ->
@@ -159,7 +161,6 @@ internal fun EpisodeRow(
                         name = ep.name ?: (index + 1).toString(),
                         selected = index == playIndex,
                         onClick = { vm.onEpisodeClick(index) },
-                        modifier = Modifier.fillParentMaxWidth(),
                     )
                 }
             }
@@ -267,12 +268,14 @@ private fun EpisodeNameCard(
     val shape = RoundedCornerShape(16.dp)
     Box(
         modifier = modifier
-            .detailGlass(shape)
+            // Normal episode button size; never stretch across the whole row.
+            .widthIn(min = 72.dp, max = 200.dp)
+            .height(52.dp)
             .then(
                 if (selected) {
-                    Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, shape)
+                    Modifier.clip(shape).background(Color.White).border(2.dp, Color.White, shape)
                 } else {
-                    Modifier
+                    Modifier.detailGlass(shape)
                 },
             )
             .clickable(onClick = onClick)
@@ -283,13 +286,10 @@ private fun EpisodeNameCard(
             text = name,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
-            color = if (selected) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.onSurface
-            },
-            maxLines = Int.MAX_VALUE,
-            softWrap = true,
+            color = if (selected) Color.Black else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
         )
     }

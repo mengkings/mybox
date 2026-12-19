@@ -46,14 +46,14 @@ internal class TvHeroView(
         val column = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.BOTTOM
-            setPadding(dp(32), 0, dp(16), 0)
+            setPadding(dp(48), 0, dp(16), 0)
             addView(title)
             addView(logo, LinearLayout.LayoutParams(dp(340), dp(150)))
             addView(metadata)
             addView(overview)
         }
         addView(column, LayoutParams((resources.displayMetrics.widthPixels * .48f).toInt(), -2,
-            Gravity.BOTTOM or Gravity.START).apply { bottomMargin = dp(256) })
+            Gravity.BOTTOM or Gravity.START).apply { bottomMargin = dp(340) })
         title.text = "mybox"
         overview.text = context.getString(R.string.tv_ui_001)
     }

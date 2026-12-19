@@ -51,7 +51,7 @@ internal class TvCardPresenter(
             isFocusable = true
             isFocusableInTouchMode = true
             setPadding(dp(3), dp(3), dp(3), dp(3))
-            layoutParams = ViewGroup.LayoutParams(dp(168), ViewGroup.LayoutParams.WRAP_CONTENT)
+            layoutParams = ViewGroup.LayoutParams(dp(138), ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         val image = ImageView(parent.context).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
@@ -69,7 +69,7 @@ internal class TvCardPresenter(
             ellipsize = android.text.TextUtils.TruncateAt.END
             setPadding(dp(4), dp(7), dp(4), dp(4))
         }
-        root.addView(image, LinearLayout.LayoutParams(-1, dp(112)))
+        root.addView(image, LinearLayout.LayoutParams(-1, dp(200)))
         root.addView(title, LinearLayout.LayoutParams(-1, -2))
         return Card(root, image, title)
     }

@@ -39,7 +39,10 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.github.avbox.osc.util.ScreenUtils
 import com.github.avbox.osc.R
 
 @Composable
@@ -71,14 +74,19 @@ internal fun detailCardColor(): Color =
 @Composable
 internal fun detailChipColors() = FilterChipDefaults.filterChipColors(
     containerColor = detailCardColor(),
-    selectedContainerColor = detailCardColor(),
+    selectedContainerColor = Color.White,
     labelColor = MaterialTheme.colorScheme.onSurface,
-    selectedLabelColor = MaterialTheme.colorScheme.onSurface,
+    selectedLabelColor = Color.Black,
 )
+
+/** TV overscan-safe horizontal padding; phones keep the compact inset. */
+@Composable
+internal fun detailHorizontalPadding(): Dp =
+    if (ScreenUtils.isTv(LocalContext.current)) 48.dp else 16.dp
 
 @Composable
 internal fun detailChipBorder(selected: Boolean) = if (selected) {
-    BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+    BorderStroke(2.dp, Color.White)
 } else {
     BorderStroke(0.dp, Color.Transparent)
 }
@@ -124,12 +132,12 @@ internal fun DetailItemCard(
         modifier = modifier
             .height(DetailItemHeight)
             .defaultMinSize(minWidth = DetailItemMinWidth)
-            .detailGlass(shape)
             .then(
                 if (selected) {
-                    Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, shape)
+                    // Solid white + 2dp white outline: selected line/source must read at TV distance.
+                    Modifier.clip(shape).background(Color.White).border(2.dp, Color.White, shape)
                 } else {
-                    Modifier
+                    Modifier.detailGlass(shape)
                 },
             )
             .clickable(onClick = onClick)
@@ -151,7 +159,7 @@ private fun SourceCard(name: String, selected: Boolean, onClick: () -> Unit) {
             text = name,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
+            color = if (selected) Color.Black else MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -167,6 +175,7 @@ internal fun SourceSection(vm: DetailViewModel, currentSourceName: String?) {
     LaunchedEffect(currentSourceName) {
         if (currentSourceName != null) listState.scrollToItem(0)
     }
+    val sidePadding = detailHorizontalPadding()
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -175,7 +184,7 @@ internal fun SourceSection(vm: DetailViewModel, currentSourceName: String?) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                .padding(start = sidePadding, end = sidePadding, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             SectionTitleIcon(painterResource(R.drawable.ic_detail_switch_source))
@@ -197,7 +206,7 @@ internal fun SourceSection(vm: DetailViewModel, currentSourceName: String?) {
         }
         LazyRow(
             state = listState,
-            contentPadding = PaddingValues(horizontal = 16.dp),
+            contentPadding = PaddingValues(horizontal = sidePadding),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             if (currentSourceName != null) {

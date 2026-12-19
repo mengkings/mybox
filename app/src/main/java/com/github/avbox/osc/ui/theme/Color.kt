@@ -29,6 +29,7 @@ fun ColorScheme.toPureBlack(): ColorScheme = copy(
 fun ColorScheme.filterChipColors(containerColor: Color = Color.Transparent): SelectableChipColors =
     FilterChipDefaults.filterChipColors(
         containerColor = containerColor,
-        selectedContainerColor = primaryContainer,
-        selectedLabelColor = onPrimaryContainer,
+        // Solid white/black: selected line/episode chips must be obvious on TV.
+        selectedContainerColor = Color.White,
+        selectedLabelColor = Color.Black,
     )

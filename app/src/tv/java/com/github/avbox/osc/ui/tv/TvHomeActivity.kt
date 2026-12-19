@@ -73,14 +73,14 @@ class TvHomeActivity : BaseActivity() {
         navigation.addView(iconButton(R.drawable.ic_tv_sliders, getString(R.string.tv_ui_009)) { showTopMenu() },
             LinearLayout.LayoutParams(dp(52), dp(44)))
         root.addView(navigation, FrameLayout.LayoutParams(-1, dp(84), Gravity.TOP).apply {
-            leftMargin = dp(32)
-            rightMargin = dp(32)
-            topMargin = dp(6)
+            leftMargin = dp(48)
+            rightMargin = dp(48)
+            topMargin = dp(24)
         })
         val bottom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         categoryNavigation = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(32), 0, dp(32), 0)
+            setPadding(dp(48), 0, dp(48), 0)
         }
         val categories = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
@@ -89,13 +89,13 @@ class TvHomeActivity : BaseActivity() {
         }
         bottom.addView(categories, LinearLayout.LayoutParams(-1, dp(46)))
         status = label(getString(R.string.tv_ui_011), 16f)
-        status.setPadding(dp(32), 0, dp(32), 0)
+        status.setPadding(dp(48), 0, dp(48), 0)
         status.setTextColor(Color.argb(165, 255, 255, 255))
         status.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, dp(13).toFloat())
         bottom.addView(status, LinearLayout.LayoutParams(-1, 0))
         val frame = FrameLayout(this).apply { id = View.generateViewId() }
         bottom.addView(frame, LinearLayout.LayoutParams(-1, 0, 1f))
-        root.addView(bottom, FrameLayout.LayoutParams(-1, dp(240), Gravity.BOTTOM))
+        root.addView(bottom, FrameLayout.LayoutParams(-1, dp(324), Gravity.BOTTOM))
         setContentView(root)
         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R &&
             !PermissionHelper.isStorageGranted(this)) {
@@ -110,7 +110,7 @@ class TvHomeActivity : BaseActivity() {
         }
         rows.setOnItemViewSelectedListener { _, item, rowHolder, _ ->
             (rowHolder as? ListRowPresenter.ViewHolder)?.gridView?.apply {
-                setPadding(dp(32), dp(12), dp(32), dp(8))
+                setPadding(dp(48), dp(12), dp(48), dp(8))
                 clipToPadding = false
                 horizontalSpacing = dp(18)
             }

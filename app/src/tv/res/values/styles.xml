@@ -6,6 +6,8 @@
         <item name="android:windowLightNavigationBar">false</item>
         <item name="android:textColorPrimary">#FFFFFF</item>
         <item name="colorAccent">#B8D8FF</item>
+        <item name="alertDialogTheme">@style/TvAlertDialogTheme</item>
+        <item name="android:alertDialogTheme">@style/TvAlertDialogTheme</item>
         <item name="browsePaddingStart">@dimen/lb_browse_padding_start</item>
         <item name="browsePaddingEnd">@dimen/lb_browse_padding_end</item>
         <item name="browsePaddingTop">@dimen/lb_browse_padding_top</item>
@@ -20,5 +22,18 @@
         <item name="rowHeaderDescriptionStyle">@style/Widget.Leanback.Row.Header.Description</item>
         <item name="rowHeaderDockStyle">@style/Widget.Leanback.Row.HeaderDock</item>
         <item name="browseRowsFadingEdgeLength">@dimen/lb_browse_rows_fading_edge</item>
+    </style>
+    <!-- Dark dialog: TvTheme text is white, the inherited light dialog made inputs white-on-white. -->
+    <style name="TvAlertDialogTheme" parent="Theme.AppCompat.Dialog.Alert">
+        <item name="android:windowBackground">#161D2B</item>
+        <item name="android:colorBackground">#161D2B</item>
+        <item name="android:textColorPrimary">#FFFFFF</item>
+        <item name="android:textColorSecondary">#C7D2E0</item>
+        <item name="android:textColor">#FFFFFF</item>
+        <item name="android:textColorHint">#8FA3B8</item>
+        <item name="colorAccent">#B8D8FF</item>
+        <item name="colorControlNormal">#8FA3B8</item>
+        <item name="colorControlActivated">#B8D8FF</item>
+        <item name="android:editTextColor">#FFFFFF</item>
     </style>
 </resources>

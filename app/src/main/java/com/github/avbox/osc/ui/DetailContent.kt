@@ -123,6 +123,7 @@ internal fun DetailContent(
 
         if (flags.isNotEmpty()) {
             item(key = "flags") {
+                val sidePadding = detailHorizontalPadding()
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -132,7 +133,7 @@ internal fun DetailContent(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+                            .padding(start = sidePadding, end = sidePadding, bottom = 10.dp),
                     ) {
                         SectionTitleIcon(painterResource(R.drawable.ic_detail_line))
                         Text(
@@ -154,7 +155,7 @@ internal fun DetailContent(
                         )
                     }
                     LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        contentPadding = PaddingValues(horizontal = sidePadding),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         itemsIndexed(flags, key = { i, f -> "${i}_${f.name}" }) { _, flag ->
@@ -210,14 +211,14 @@ private fun LineCard(
             text = name,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
+            color = if (selected) androidx.compose.ui.graphics.Color.Black else MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
         Text(
             text = stringResource(R.string.detail_line_video_count, count),
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (selected) androidx.compose.ui.graphics.Color.DarkGray else MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             modifier = Modifier.padding(top = 6.dp),
         )
