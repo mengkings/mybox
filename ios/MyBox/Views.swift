@@ -283,7 +283,10 @@ struct DetailView: View {
                             Text(vod.cleanContent)
                                 .font(.body).foregroundColor(.white.opacity(0.88))
                                 .lineSpacing(4)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 20)
                     }
                     if !vod.vodActor.isEmpty || !vod.vodDirector.isEmpty {
@@ -296,6 +299,8 @@ struct DetailView: View {
                             }
                         }
                         .font(.subheadline).foregroundColor(.gray)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 20)
                     }
                     if vod.lines.count > 1 {
@@ -303,6 +308,7 @@ struct DetailView: View {
                             HStack(spacing: 9) {
                                 ForEach(Array(vod.lines.enumerated()), id: \.offset) { i, line in
                                     Button(line.name) { lineIndex = i }
+                                        .lineLimit(1).fixedSize()
                                         .font(.subheadline.weight(i == lineIndex ? .semibold : .regular))
                                         .padding(.horizontal, 16).padding(.vertical, 8)
                                         .background(i == lineIndex ? Color.white : Color.white.opacity(0.14),
@@ -313,6 +319,7 @@ struct DetailView: View {
                             }
                             .padding(.horizontal, 20)
                         }
+                        .frame(maxWidth: .infinity)
                     }
                     if let line = vod.lines[safe: lineIndex] ?? vod.lines.first {
                         VStack(alignment: .leading, spacing: 12) {
@@ -331,10 +338,12 @@ struct DetailView: View {
                                 }
                             }
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 20)
                     }
                     Spacer(minLength: 110)
                 }
+                .frame(width: UIScreen.main.bounds.width)
             } else {
                 Text(error ?? "加载失败").foregroundColor(.gray).padding(.top, 120)
             }
@@ -382,8 +391,8 @@ struct DetailView: View {
     private func hero(_ vod: Vod) -> some View {
         ZStack(alignment: .bottom) {
             RemoteImage(urlString: vod.vodPic)
-            .frame(height: UIScreen.main.bounds.height * 0.62)
-            .frame(maxWidth: .infinity)
+            .frame(width: UIScreen.main.bounds.width,
+                   height: UIScreen.main.bounds.height * 0.62)
             .clipped()
             LinearGradient(
                 stops: [

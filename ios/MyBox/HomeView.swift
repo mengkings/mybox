@@ -66,6 +66,7 @@ struct HomeView: View {
                 }
                 Color.clear.frame(height: 140)
             }
+            .frame(width: UIScreen.main.bounds.width)
         }
         .ignoresSafeArea(edges: .top)
         .refreshable { await reload() }
@@ -233,6 +234,7 @@ struct HomeView: View {
             }
             .padding(.horizontal, 20)
         }
+        .frame(maxWidth: .infinity)
     }
 
     private var rankingRow: some View {
@@ -258,7 +260,9 @@ struct HomeView: View {
                 }
                 .padding(.horizontal, 20)
             }
+            .frame(maxWidth: .infinity)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var posterGrid: some View {
@@ -290,6 +294,7 @@ struct HomeView: View {
 
     private func chip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(title, action: action)
+            .lineLimit(1).fixedSize()
             .font(.subheadline.weight(selected ? .semibold : .regular))
             .padding(.horizontal, 16).padding(.vertical, 8)
             .background(selected ? Color.white : Color.white.opacity(0.14), in: Capsule())

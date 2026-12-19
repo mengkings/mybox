@@ -9,17 +9,21 @@ struct RemoteImage: View {
     @State private var image: UIImage?
 
     var body: some View {
-        Group {
-            if let image {
-                Image(uiImage: image).resizable().scaledToFill()
-            } else {
-                Rectangle().fill(Color(white: 0.15))
-                    .overlay(placeholderIcon
-                        ? Image(systemName: "film").foregroundColor(.gray)
-                        : nil)
+        // Color.clear 占位定尺寸，图片只作 overlay：原图 intrinsic 宽度
+        // 绝不参与布局，防止 scaledToFill 撑爆父容器导致左右溢出遮挡。
+        Color.clear
+            .overlay {
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFill()
+                } else {
+                    Rectangle().fill(Color(white: 0.15))
+                        .overlay(placeholderIcon
+                            ? Image(systemName: "film").foregroundColor(.gray)
+                            : nil)
+                }
             }
-        }
-        .task(id: urlString) { await load() }
+            .clipped()
+            .task(id: urlString) { await load() }
     }
 
     static func normalizedURL(_ raw: String) -> URL? {
