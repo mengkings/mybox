@@ -1,4 +1,6 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import java.util.zip.ZipFile
 
 val isMyBoxTvBuild = providers.gradleProperty("MYBOX_TV_BUILD").map(String::toBoolean).getOrElse(false)
 // Legacy Android 5.1 build (minSdk 22): Chaquopy requires minSdk 24+, so the
@@ -20,7 +22,7 @@ android {
 
     defaultConfig {
         applicationId = "com.mengwei.mybox"
-        minSdk = 26 // compile-time floor only: passes library minSdk declarations; binary manifest patched back to 22 post-build for Android 5.1 legacy package. Catalog minSdk stays 22 as legacy flag (disables Chaquopy/Python spider).
+        minSdk = 22 // true legacy floor: D8 must emit dex 035 for Android 5.1 ART (dex 038 from minSdk 26 caused INSTALL_FAILED_DEXOPT on MiTV3).
         targetSdk = libs.versions.targetSdk.get().toInt()
         // Release workflow supplies version values; local debug keeps current defaults.
         versionCode = (project.findProperty("MYBOX_VERSION_CODE") as String?)?.toIntOrNull() ?: 100
@@ -231,3 +233,43 @@ configurations.configureEach {
 }
 
 
+
+
+// Legacy Android 5.1: library AARs declare minSdk 23-26, so manifest merger
+// needs tools:overrideLibrary listing every library package. Hand-maintained
+// lists kept missing entries; generate the complete list from the actual
+// resolved dependency AAR manifests before any manifest-processing task runs.
+val generateLegacyOverrideLibrary by tasks.registering {
+    doLast {
+        val packages = sortedSetOf<String>()
+        val packageRegex = Regex("""package\s*=\s*"([^"]+)"""")
+        fun scanAar(file: java.io.File) {
+            runCatching {
+                ZipFile(file).use { zip ->
+                    val entry = zip.getEntry("AndroidManifest.xml") ?: return@use
+                    val text = zip.getInputStream(entry).bufferedReader().readText()
+                    packageRegex.find(text)?.groupValues?.get(1)?.let { packages += it }
+                }
+            }
+        }
+        listOf("releaseRuntimeClasspath", "debugRuntimeClasspath").forEach { name ->
+            configurations.findByName(name)?.resolvedConfiguration?.resolvedArtifacts
+                ?.filter { it.id.componentIdentifier is ModuleComponentIdentifier }
+                ?.forEach { if (it.file.extension == "aar") scanAar(it.file) }
+        }
+        fileTree("libs") { include("*.aar") }.forEach { scanAar(it) }
+        check(packages.isNotEmpty()) { "No library packages found for overrideLibrary" }
+        val manifestFile = file("src/main/AndroidManifest.xml")
+        val text = manifestFile.readText()
+        val usesSdk = """<uses-sdk tools:overrideLibrary="${packages.joinToString(",")}" />"""
+        val updated = if (Regex("""<uses-sdk[^>]*/>""").containsMatchIn(text)) {
+            text.replace(Regex("""<uses-sdk[^>]*/>"""), usesSdk)
+        } else {
+            text.replaceFirst(Regex("""(<manifest[^>]*>)"""), "$1\n    $usesSdk")
+        }
+        if (updated != text) manifestFile.writeText(updated)
+        logger.lifecycle("legacy overrideLibrary: ${packages.size} library packages")
+    }
+}
+tasks.matching { it.name.startsWith("process") && it.name.contains("Manifest") }
+    .configureEach { dependsOn(generateLegacyOverrideLibrary) }
