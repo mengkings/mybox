@@ -252,10 +252,33 @@ val generateLegacyOverrideLibrary by tasks.registering {
                 }
             }
         }
+        // Do NOT use resolvedConfiguration.resolvedArtifacts: resolving the
+        // whole runtime classpath hits variant ambiguity on the local
+        // project modules (:backdrop, :quickjs). An artifactView limited to
+        // external-module AAR artifacts, lenient, avoids selecting project
+        // variants entirely.
         listOf("releaseRuntimeClasspath", "debugRuntimeClasspath").forEach { name ->
-            configurations.findByName(name)?.resolvedConfiguration?.resolvedArtifacts
-                ?.filter { it.id.componentIdentifier is ModuleComponentIdentifier }
-                ?.forEach { if (it.file.extension == "aar") scanAar(it.file) }
+            runCatching {
+                configurations.findByName(name)?.incoming?.artifactView {
+                isLenient = true
+                attributes {
+                    attribute(
+                        org.gradle.api.attributes.Attribute.of("artifactType", String::class.java),
+                        "aar"
+                    )
+                }
+                componentFilter { it is ModuleComponentIdentifier }
+                }?.files?.forEach { if (it.extension == "aar") scanAar(it) }
+            }.onFailure { logger.lifecycle("legacy overrideLibrary: artifactView $name skipped: ${it.message}") }
+        }
+        // Supplement from the Gradle cache: every AAR actually downloaded for
+        // this build. Extra package names in overrideLibrary are harmless,
+        // missing ones fail manifest merger, so completeness wins.
+        val gradleCache = java.io.File(gradle.gradleUserHomeDir, "caches/modules-2/files-2.1")
+        if (gradleCache.isDirectory) {
+            gradleCache.walkTopDown()
+                .filter { it.isFile && it.extension == "aar" }
+                .forEach { scanAar(it) }
         }
         fileTree("libs") { include("*.aar") }.forEach { scanAar(it) }
         check(packages.isNotEmpty()) { "No library packages found for overrideLibrary" }
