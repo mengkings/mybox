@@ -1,6 +1,9 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 val isMyBoxTvBuild = providers.gradleProperty("MYBOX_TV_BUILD").map(String::toBoolean).getOrElse(false)
+// Legacy Android 5.1 build (minSdk 22): Chaquopy requires minSdk 24+, so the
+// Python spider engine is disabled there (stub pyLoader, no :pyramid module).
+val isMyBoxLegacyBuild = libs.versions.minSdk.get().toInt() < 24
 val myBoxAbi = providers.gradleProperty("MYBOX_ABI").orNull ?: if (isMyBoxTvBuild) "armeabi-v7a" else "arm64-v8a"
 
 plugins {
@@ -54,7 +57,7 @@ android {
     sourceSets {
         if (isMyBoxTvBuild) getByName("test").java.directories += "src/tvTest/java"
         getByName("main") {
-            java.directories += "src/python/java"
+            java.directories += if (isMyBoxLegacyBuild) "src/legacy/java" else "src/python/java"
             if (isMyBoxTvBuild) java.directories += "src/tv/java"
             if (isMyBoxTvBuild) res.directories += "src/tv/res"
         }
@@ -184,7 +187,7 @@ dependencies {
     implementation(libs.media3.ffmpeg.decoder)
     implementation(libs.media3.effect)
     implementation(project(":quickjs"))
-    implementation(project(":pyramid"))
+    if (!isMyBoxLegacyBuild) implementation(project(":pyramid"))
 
     implementation(libs.xx.permissions)
     implementation(libs.jsoup)

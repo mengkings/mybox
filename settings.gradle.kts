@@ -35,5 +35,12 @@ dependencyResolutionManagement {
 rootProject.name = "AVBox"
 include(":app")
 include(":quickjs")
-include(":pyramid")
+// Chaquopy requires minSdk 24+. On the legacy (Android 5.1, minSdk 22) build
+// the Python spider module is excluded entirely; JS/JAR/采集站 remain.
+val myBoxMinSdk = Regex("""(?m)^minSdk\s*=\s*"(\d+)"""")
+    .find(file("gradle/libs.versions.toml").readText())
+    ?.groupValues?.get(1)?.toIntOrNull() ?: 24
+if (myBoxMinSdk >= 24) {
+    include(":pyramid")
+}
 include(":libs:backdrop")
