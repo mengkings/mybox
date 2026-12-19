@@ -122,7 +122,7 @@ import kotlin.math.roundToInt
 
 private val HomeSourceCapsuleMaxWidth = 240.dp
 
-private const val CapsuleLogoZoom = 1.0f
+private const val CapsuleLogoZoom = 1.5f
 
 private val HomeTopBarControlSpacing = 8.dp
 
