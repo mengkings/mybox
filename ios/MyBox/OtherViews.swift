@@ -122,9 +122,9 @@ struct SearchView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     ScrollView {
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 14),
-                                            GridItem(.flexible(), spacing: 14),
-                                            GridItem(.flexible(), spacing: 14)],
+                        LazyVGrid(columns: [GridItem(.fixed(PosterCard.gridWidth), spacing: 12),
+                                            GridItem(.fixed(PosterCard.gridWidth), spacing: 12),
+                                            GridItem(.fixed(PosterCard.gridWidth), spacing: 12)],
                                   spacing: 18) {
                             ForEach(Array(results.enumerated()), id: \.offset) { _, pair in
                                 NavigationLink {

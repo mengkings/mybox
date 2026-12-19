@@ -1,14 +1,18 @@
 import SwiftUI
 import AVKit
+import UIKit
 
 struct PosterCard: View {
     let vod: Vod
+    /// 3 列网格卡宽：屏宽减左右边距 20×2 与列距 12×2 后均分，写死防封面原图撑爆溢出。
+    static var gridWidth: CGFloat {
+        (UIScreen.main.bounds.width - 40 - 24) / 3
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ZStack(alignment: .bottomLeading) {
                 RemoteImage(urlString: vod.vodPic)
-                .frame(height: 168)
-                .frame(maxWidth: .infinity)
+                .frame(width: Self.gridWidth, height: Self.gridWidth * 1.5)
                 .clipped()
                 if !vod.vodRemarks.isEmpty {
                     Text(vod.vodRemarks)
@@ -20,9 +24,12 @@ struct PosterCard: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: 12))
             Text(vod.vodName).font(.subheadline).lineLimit(1).foregroundColor(.white)
+                .frame(width: Self.gridWidth, alignment: .leading)
             Text([vod.vodYear, vod.typeName].filter { !$0.isEmpty }.joined(separator: " · "))
                 .font(.caption).foregroundColor(.gray).lineLimit(1)
+                .frame(width: Self.gridWidth, alignment: .leading)
         }
+        .frame(width: Self.gridWidth)
     }
 }
 

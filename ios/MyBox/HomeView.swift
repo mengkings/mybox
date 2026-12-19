@@ -64,7 +64,7 @@ struct HomeView: View {
                 if loading {
                     ProgressView().tint(.white).frame(maxWidth: .infinity).padding()
                 }
-                Spacer(minLength: 110)
+                Color.clear.frame(height: 140)
             }
         }
         .ignoresSafeArea(edges: .top)
@@ -266,9 +266,9 @@ struct HomeView: View {
             Text(selectedType == nil ? "全部推荐" : "分类列表")
                 .font(.title3.bold()).foregroundColor(.white)
                 .padding(.horizontal, 20)
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 14),
-                                GridItem(.flexible(), spacing: 14),
-                                GridItem(.flexible(), spacing: 14)],
+            LazyVGrid(columns: [GridItem(.fixed(PosterCard.gridWidth), spacing: 12),
+                                GridItem(.fixed(PosterCard.gridWidth), spacing: 12),
+                                GridItem(.fixed(PosterCard.gridWidth), spacing: 12)],
                       spacing: 18) {
                 ForEach(vods) { vod in
                     NavigationLink {
