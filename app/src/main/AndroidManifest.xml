@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
-    <uses-sdk tools:overrideLibrary="androidx.compose.ui,androidx.compose.foundation,androidx.compose.material3,androidx.compose.material,androidx.compose.runtime,androidx.compose.animation,androidx.compose.ui.graphics,androidx.compose.ui.text,androidx.compose.ui.unit,androidx.compose.ui.util,androidx.activity,androidx.activity.compose,androidx.appcompat,androidx.media,androidx.lifecycle.runtime,androidx.lifecycle.viewmodel,androidx.lifecycle.runtime.compose,androidx.lifecycle.viewmodel.compose,androidx.room3,androidx.sqlite,androidx.media3.exoplayer,androidx.media3.common,androidx.media3.datasource,androidx.media3.ui,androidx.media3.database,androidx.media3.decoder,androidx.core,androidx.annotation,androidx.collection,androidx.customview,androidx.emoji2,androidx.fragment,androidx.loader,androidx.savedstate,androidx.startup,androidx.tracing,androidx.versionedparcelable,androidx.viewpager,androidx.drawerlayout,androidx.coordinatorlayout,androidx.cursoradapter,androidx.documentfile,androidx.localbroadcastmanager,androidx.print,androidx.slidingpanelayout,androidx.swiperefreshlayout,androidx.vectordrawable,androidx.asynclayoutinflater,androidx.interpolator,androidx.profileinstaller,androidx.graphics.path,androidx.compose.material3.adaptive,io.coil3" />
 
+    <uses-sdk
+        android:minSdkVersion="22"
+        tools:overrideLibrary="coil3.compose,coil3,coil3.network.okhttp,androidx.compose.ui,androidx.compose.foundation,androidx.compose.material3,androidx.activity,androidx.activity.compose,androidx.lifecycle,androidx.lifecycle.runtime,androidx.media3.exoplayer,androidx.media3.ui,androidx.media3.common,androidx.media3.session,androidx.media3.datasource,androidx.media3.extractor,androidx.media3.decoder,androidx.core,androidx.core.splashscreen,androidx.room,androidx.sqlite,androidx.leanback,androidx.recyclerview,androidx.appcompat,androidx.constraintlayout,com.tencent.mmkv,io.coil-kt.coil3" />
 
     <uses-feature
         android:name="android.hardware.touchscreen"
