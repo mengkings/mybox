@@ -63,6 +63,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 private const val HERO_SPOTLIGHT_PAGES_PER_SET = 100_000
 
@@ -401,12 +402,10 @@ private fun HeroSpotlightCaption(
             .fillMaxWidth()
             .padding(start = 32.dp, end = 32.dp),
     )
-    val rating = ratingBadgeText(video.note)?.takeIf { it.isNotBlank() }
     val metadata = listOfNotNull(
         video.type?.takeIf { it.isNotBlank() },
         video.year.takeIf { it > 0 }?.toString(),
         video.area?.takeIf { it.isNotBlank() },
-        rating?.let { "\u2605 $it" },
     ).distinct().joinToString("  \u00b7  ")
     if (metadata.isNotBlank()) {
         Text(
@@ -420,6 +419,67 @@ private fun HeroSpotlightCaption(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 8.dp, start = 32.dp, end = 32.dp),
+        )
+    }
+    // Rating badges + two-line synopsis (screenshot style). Only real data
+    // is shown: Douban score from the source (vod_douban_score), TMDB vote
+    // from the TMDB detail lookup, otherwise the source note rating as a
+    // plain star badge. No IMDb data source exists, so none is faked.
+    var tmdbRating by remember(video.name, video.year, video.en) { mutableStateOf<Double?>(null) }
+    var tmdbOverview by remember(video.name, video.year, video.en) { mutableStateOf("") }
+    LaunchedEffect(video.name, video.year, video.en) {
+        try {
+            val detail = TmdbPoster.cachedDetail(video.name, video.year, video.en)
+                ?: TmdbPoster.resolveDetail(video.name, video.year, video.en)
+            tmdbRating = detail?.rating?.takeIf { it > 0 }
+            tmdbOverview = detail?.overview.orEmpty()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            AppLog.e("echo-home-hero tmdb detail", error)
+        }
+    }
+    val douban = video.doubanScore?.takeIf { it > 0 }
+    val noteRating = if (douban == null) {
+        ratingBadgeText(video.note)?.takeIf { it.isNotBlank() && it.toDoubleOrNull() != null }
+    } else {
+        null
+    }
+    if (douban != null || tmdbRating != null || noteRating != null) {
+        Row(
+            modifier = Modifier.padding(top = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            douban?.let { HeroRatingBadge(label = "豆瓣", score = it, container = Color(0xFF00B51D), content = Color.White) }
+            tmdbRating?.let { HeroRatingBadge(label = "TMDB", score = it, container = Color(0xFF0D253F), content = Color(0xFF01B4E4)) }
+            noteRating?.let {
+                HeroRatingBadge(
+                    label = "\u2605",
+                    score = it.toDouble(),
+                    container = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                    content = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+    }
+    val synopsis = video.des
+        ?.replace(Regex("<[^>]+>"), " ")
+        ?.replace(Regex("\\s+"), " ")
+        ?.trim()
+        ?.takeIf { it.isNotBlank() }
+        ?: tmdbOverview.takeIf { it.isNotBlank() }
+    if (synopsis != null) {
+        Text(
+            text = synopsis,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 10.dp, start = 36.dp, end = 36.dp),
         )
     }
     var collected by remember(video.sourceKey, video.id) { mutableStateOf(false) }
@@ -491,6 +551,35 @@ private fun HeroSpotlightCaption(
                 modifier = Modifier.size(24.dp),
             )
         }
+    }
+}
+
+@Composable
+private fun HeroRatingBadge(label: String, score: Double, container: Color, content: Color) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(container)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+            fontWeight = FontWeight.Bold,
+            color = content,
+            maxLines = 1,
+        )
+        Text(
+            text = String.format(Locale.US, "%.1f", score),
+            fontSize = 13.sp,
+            lineHeight = 16.sp,
+            fontWeight = FontWeight(800),
+            color = content,
+            maxLines = 1,
+            modifier = Modifier.padding(start = 5.dp),
+        )
     }
 }
 

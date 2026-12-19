@@ -62,6 +62,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -107,7 +108,9 @@ import com.github.avbox.osc.ui.components.SettingsGroup
 import com.github.avbox.osc.ui.components.SettingsOptionRow
 import com.github.avbox.osc.ui.components.SettingsRow
 import com.github.avbox.osc.ui.components.SkeletonBox
+import com.github.avbox.osc.ui.components.PosterSize
 import com.github.avbox.osc.ui.components.VodCard
+import com.github.avbox.osc.ui.components.VodPoster
 import com.github.avbox.osc.ui.components.VodCardMenu
 import com.github.avbox.osc.ui.components.VodCardStyle
 import com.github.avbox.osc.ui.components.clearFocusOnDrag
@@ -394,22 +397,38 @@ fun HomePage(
                     }
                 }
                 item(key = "cats") {
-                    HomeCategoryChips(
-                        sorts = sorts,
-                        onOpenSort = { sort -> PartitionListActivity.startForPartition(context, sort) },
-                        modifier = Modifier.padding(start = navStart),
-                    )
+                    ProvideTmdbPosterLookup(vm) {
+                        HomeCategoryCards(
+                            sorts = sorts,
+                            partitions = partitions,
+                            onOpenSort = { sort -> PartitionListActivity.startForPartition(context, sort) },
+                            modifier = Modifier.padding(start = navStart),
+                        )
+                    }
                 }
-                if (rec.state != HomeViewModel.PartitionState.Empty &&
-                    (rec.state == HomeViewModel.PartitionState.Loading ||
-                        rec.videos.size > HomeViewModel.HERO_VIDEO_COUNT)
+                val heroIds = rec.videos.take(HomeViewModel.HERO_VIDEO_COUNT)
+                    .mapNotNull { it.id }.toSet()
+                val recommendVideos = rec.videos.drop(HomeViewModel.HERO_VIDEO_COUNT)
+                    .ifEmpty {
+                        partitions.firstOrNull {
+                            it.state == HomeViewModel.PartitionState.Ready && it.videos.isNotEmpty()
+                        }?.videos.orEmpty()
+                            .filter { it.id == null || it.id !in heroIds }
+                            .take(12)
+                    }
+                if (rec.state == HomeViewModel.PartitionState.Loading ||
+                    recommendVideos.isNotEmpty()
                 ) {
                     item(key = "rec") {
                         ProvideTmdbPosterLookup(vm) {
                             PartitionSection(
                                 title = stringResource(R.string.home_recommend),
-                                state = rec.state,
-                                videos = rec.videos.drop(HomeViewModel.HERO_VIDEO_COUNT),
+                                state = if (recommendVideos.isEmpty()) {
+                                    rec.state
+                                } else {
+                                    HomeViewModel.PartitionState.Ready
+                                },
+                                videos = recommendVideos,
                                 onLoadMore = {},
                                 onCardClick = { video -> handleCardClick(vm, video, context) },
                                 onCardLongClick = { video -> vodMenu.show(video) },
@@ -781,9 +800,19 @@ private fun PartitionSection(
     }
 }
 
+private val HomeCategoryCardGradients = listOf(
+    listOf(Color(0xFF3B2E7A), Color(0xFF7A3B8F)),
+    listOf(Color(0xFF0F4C5C), Color(0xFF128091)),
+    listOf(Color(0xFF7A2E3B), Color(0xFFB84A5A)),
+    listOf(Color(0xFF2E5A3B), Color(0xFF4A8F5A)),
+    listOf(Color(0xFF7A5A2E), Color(0xFFB8863B)),
+    listOf(Color(0xFF2E3B7A), Color(0xFF3B6FB8)),
+)
+
 @Composable
-private fun HomeCategoryChips(
+private fun HomeCategoryCards(
     sorts: List<MovieSort.SortData>,
+    partitions: List<HomeViewModel.Partition>,
     onOpenSort: (MovieSort.SortData) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -797,14 +826,79 @@ private fun HomeCategoryChips(
         )
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            items(sorts) { sort ->
-                HomeCapsule(
-                    text = sort.name ?: "",
-                    onClick = { onOpenSort(sort) },
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                )
+            itemsIndexed(sorts) { index, sort ->
+                val artwork = partitions.firstOrNull { it.sort.id == sort.id }
+                    ?.videos?.firstOrNull()
+                Box(
+                    modifier = Modifier
+                        .width(156.dp)
+                        .height(96.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(
+                            Brush.linearGradient(
+                                HomeCategoryCardGradients[index % HomeCategoryCardGradients.size],
+                            ),
+                        )
+                        .clickable { onOpenSort(sort) },
+                ) {
+                    if (artwork != null) {
+                        VodPoster(
+                            name = artwork.name,
+                            pic = artwork.pic,
+                            modifier = Modifier.fillMaxSize(),
+                            size = PosterSize.WIDE,
+                            year = artwork.year,
+                            sourceKey = artwork.sourceKey,
+                            tmdbCacheOnly = true,
+                            altName = artwork.en,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        0.35f to Color.Transparent,
+                                        1f to Color.Black.copy(alpha = 0.72f),
+                                    ),
+                                ),
+                        )
+                    }
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+                    ) {
+                        Text(
+                            text = sort.name ?: "",
+                            fontSize = 17.sp,
+                            lineHeight = 21.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(top = 2.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.common_all),
+                                fontSize = 12.sp,
+                                lineHeight = 15.sp,
+                                color = Color.White.copy(alpha = 0.82f),
+                                maxLines = 1,
+                            )
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.82f),
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                    }
+                }
             }
         }
     }
