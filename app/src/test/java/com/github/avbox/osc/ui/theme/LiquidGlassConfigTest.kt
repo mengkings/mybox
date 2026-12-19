@@ -26,7 +26,7 @@ class LiquidGlassConfigTest {
 
     @Test
     fun defaults_matchDesignValues() {
-        assertEquals(5f, LiquidGlassState.DEFAULT_BLUR_DP, 0f)
+        assertEquals(18f, LiquidGlassState.DEFAULT_BLUR_DP, 0f)
         assertEquals(30f, LiquidGlassState.DEFAULT_DISTORTION_DP, 0f)
         assertEquals(0.5f, LiquidGlassState.DEFAULT_TRANSLUCENCY, 0f)
         val config = at(LiquidGlassState.DEFAULT_TRANSLUCENCY)

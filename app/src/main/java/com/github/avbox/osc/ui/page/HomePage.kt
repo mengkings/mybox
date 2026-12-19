@@ -78,6 +78,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.avbox.osc.R
@@ -358,6 +359,8 @@ fun HomePage(
                                     onPosterPic = { pic -> backdropPic = pic },
                                     onCardClick = { video -> handleCardClick(vm, video, context) },
                                     fadeToBackdrop = heroBackdropEnabled,
+                                    isCollected = vm::isVideoCollected,
+                                    onToggleCollect = vm::toggleVideoCollect,
                                 )
                             }
                         }
@@ -410,6 +413,7 @@ fun HomePage(
                                 onLoadMore = {},
                                 onCardClick = { video -> handleCardClick(vm, video, context) },
                                 onCardLongClick = { video -> vodMenu.show(video) },
+                                ranked = true,
                                 modifier = Modifier.padding(start = navStart),
                             )
                         }
@@ -657,6 +661,7 @@ private fun PartitionSection(
     onCardLongClick: (Movie.Video) -> Unit,
     onOpenAll: (() -> Unit)? = null,
     onRetry: (() -> Unit)? = null,
+    ranked: Boolean = false,
     cardWidth: Dp = 110.dp,
     modifier: Modifier = Modifier,
 ) {
@@ -734,13 +739,39 @@ private fun PartitionSection(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 itemsIndexed(videos) { index, video ->
-                    VodCard(
-                        video = video,
-                        onClick = { onCardClick(video) },
-                        onLongClick = { onCardLongClick(video) },
-                        modifier = Modifier.width(cardWidth),
-                        style = VodCardStyle.Stacked,
-                    )
+                    if (ranked) {
+                        // Apple TV chart row: oversized rank number tucked
+                        // behind the poster's lower-left corner.
+                        Box(modifier = Modifier.width(cardWidth + 26.dp)) {
+                            VodCard(
+                                video = video,
+                                onClick = { onCardClick(video) },
+                                onLongClick = { onCardLongClick(video) },
+                                modifier = Modifier
+                                    .width(cardWidth)
+                                    .align(Alignment.TopEnd),
+                                style = VodCardStyle.Stacked,
+                            )
+                            Text(
+                                text = "${index + 1}",
+                                fontSize = 56.sp,
+                                lineHeight = 56.sp,
+                                fontWeight = FontWeight(900),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(bottom = 22.dp),
+                            )
+                        }
+                    } else {
+                        VodCard(
+                            video = video,
+                            onClick = { onCardClick(video) },
+                            onLongClick = { onCardLongClick(video) },
+                            modifier = Modifier.width(cardWidth),
+                            style = VodCardStyle.Stacked,
+                        )
+                    }
                 }
                 item(key = "more_$title") {
                     LaunchedEffect(videos.size) { onLoadMore() }

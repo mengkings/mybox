@@ -16,7 +16,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -31,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -59,7 +66,8 @@ import kotlinx.coroutines.withContext
 
 private const val HERO_SPOTLIGHT_PAGES_PER_SET = 100_000
 
-private const val HERO_SPOTLIGHT_HEIGHT_RATIO = 0.58f
+// Apple TV-style immersive hero: fills most of the phone screen, rows peek below.
+private const val HERO_SPOTLIGHT_HEIGHT_RATIO = 0.72f
 
 internal val HeroSpotlightFadeStops = arrayOf(
     0.45f to 0f,
@@ -71,9 +79,9 @@ internal val HeroSpotlightFadeStops = arrayOf(
     1f to 1f,
 )
 
-private val HeroSpotlightMinHeight = 360.dp
+private val HeroSpotlightMinHeight = 440.dp
 
-private val HeroSpotlightMaxHeight = 560.dp
+private val HeroSpotlightMaxHeight = 680.dp
 
 internal fun heroSpotlightHeight(screenHeightDp: Int): Dp =
     (screenHeightDp * HERO_SPOTLIGHT_HEIGHT_RATIO).dp
@@ -88,6 +96,8 @@ fun HeroSpotlight(
     onCardClick: (Movie.Video) -> Unit,
     modifier: Modifier = Modifier,
     fadeToBackdrop: Boolean = false,
+    isCollected: suspend (Movie.Video) -> Boolean = { false },
+    onToggleCollect: (Movie.Video, Boolean) -> Unit = { _, _ -> },
 ) {
     if (videos.isEmpty()) return
     val count = videos.size
@@ -308,10 +318,15 @@ fun HeroSpotlight(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(bottom = 12.dp),
+                    .padding(bottom = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                HeroSpotlightCaption(video = current)
+                HeroSpotlightCaption(
+                    video = current,
+                    onPlay = { onCardClick(current) },
+                    isCollected = isCollected,
+                    onToggleCollect = onToggleCollect,
+                )
                 if (count > 1) {
                     HeroSpotlightDots(
                         count = count,
@@ -365,72 +380,127 @@ private fun HeroSpotlightTvCaption(video: Movie.Video) {
 }
 
 @Composable
-private fun HeroSpotlightCaption(video: Movie.Video) {
+private fun HeroSpotlightCaption(
+    video: Movie.Video,
+    onPlay: () -> Unit,
+    isCollected: suspend (Movie.Video) -> Boolean,
+    onToggleCollect: (Movie.Video, Boolean) -> Unit,
+) {
+    // Apple TV phone hero: big centered title, one metadata line, white capsule
+    // primary button with a circular "+" (collect) button beside it.
     Text(
         text = video.name ?: "",
-        style = MaterialTheme.typography.headlineSmall,
+        fontSize = 34.sp,
+        lineHeight = 40.sp,
         fontWeight = FontWeight(800),
         color = MaterialTheme.colorScheme.onSurface,
         textAlign = TextAlign.Center,
-        maxLines = 1,
+        maxLines = 2,
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 24.dp, end = 24.dp),
+            .padding(start = 32.dp, end = 32.dp),
     )
+    val rating = ratingBadgeText(video.note)?.takeIf { it.isNotBlank() }
     val metadata = listOfNotNull(
+        video.type?.takeIf { it.isNotBlank() },
         video.year.takeIf { it > 0 }?.toString(),
         video.area?.takeIf { it.isNotBlank() },
-        video.type?.takeIf { it.isNotBlank() },
-    ).distinct().joinToString(" · ")
+        rating?.let { "\u2605 $it" },
+    ).distinct().joinToString("  \u00b7  ")
     if (metadata.isNotBlank()) {
         Text(
             text = metadata,
             style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 4.dp, start = 24.dp, end = 24.dp),
+                .padding(top = 8.dp, start = 32.dp, end = 32.dp),
         )
     }
-    val rating = ratingBadgeText(video.note)
-    if (!rating.isNullOrBlank()) {
-        Text(
-            text = if (rating != video.note?.trim()) stringResource(R.string.detail_rating, rating) else rating,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 4.dp, start = 24.dp, end = 24.dp),
-        )
+    var collected by remember(video.sourceKey, video.id) { mutableStateOf(false) }
+    LaunchedEffect(video.sourceKey, video.id) {
+        collected = try {
+            isCollected(video)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            false
+        }
     }
-    video.des?.takeIf { it.isNotBlank() }?.let { description ->
-        Text(
-            text = description,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
+    Row(
+        modifier = Modifier.padding(top = 18.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 6.dp, start = 36.dp, end = 36.dp),
-        )
+                .height(46.dp)
+                .shadow(10.dp, RoundedCornerShape(50))
+                .clip(RoundedCornerShape(50))
+                .background(Color.White)
+                .border(
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
+                    shape = RoundedCornerShape(50),
+                )
+                .clickable(onClick = onPlay)
+                .padding(horizontal = 30.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Filled.PlayArrow,
+                contentDescription = null,
+                tint = Color.Black,
+                modifier = Modifier.size(22.dp),
+            )
+            Text(
+                text = stringResource(R.string.common_play),
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.Black,
+                maxLines = 1,
+                modifier = Modifier.padding(start = 6.dp),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(46.dp)
+                .shadow(10.dp, CircleShape)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.55f))
+                .border(
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
+                    shape = CircleShape,
+                )
+                .clickable {
+                    collected = !collected
+                    onToggleCollect(video, collected)
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = if (collected) Icons.Filled.Check else Icons.Filled.Add,
+                contentDescription = stringResource(R.string.common_collect),
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(24.dp),
+            )
+        }
     }
 }
 
 @Composable
 private fun HeroSpotlightDots(count: Int, selected: Int) {
+    // Apple TV-style round page dots: solid active dot, dimmed inactive dots.
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 12.dp),
+            .padding(top = 16.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -438,14 +508,14 @@ private fun HeroSpotlightDots(count: Int, selected: Int) {
             val active = index == selected
             Box(
                 modifier = Modifier
-                    .padding(horizontal = 3.dp)
-                    .size(width = if (active) 18.dp else 6.dp, height = 6.dp)
-                    .clip(RoundedCornerShape(50))
+                    .padding(horizontal = 3.5.dp)
+                    .size(7.dp)
+                    .clip(CircleShape)
                     .background(
                         if (active) {
                             MaterialTheme.colorScheme.onSurface
                         } else {
-                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.24f)
+                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.32f)
                         },
                     ),
             )

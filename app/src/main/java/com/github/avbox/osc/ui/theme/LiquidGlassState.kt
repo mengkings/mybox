@@ -8,7 +8,8 @@ import com.github.avbox.osc.util.KV
 
 object LiquidGlassState {
 
-    const val DEFAULT_BLUR_DP = 5f
+    // Frosted-glass bottom bar (Apple TV style): strong backdrop blur by default.
+    const val DEFAULT_BLUR_DP = 18f
     const val DEFAULT_DISTORTION_DP = 30f
     const val DEFAULT_TRANSLUCENCY = 0.5f
     const val DEFAULT_DISPERSION = true
