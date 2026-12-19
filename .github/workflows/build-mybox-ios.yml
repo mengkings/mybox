@@ -1,0 +1,41 @@
+name: Build mybox iOS IPA (unsigned)
+on:
+  workflow_dispatch:
+  push:
+    branches: [mybox-ios]
+    paths: ["ios/**", ".github/workflows/build-mybox-ios.yml"]
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate icon
+        run: python3 ios/scripts/generate_icon.py
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project
+        working-directory: ios
+        run: xcodegen generate
+      - name: Build unsigned
+        working-directory: ios
+        run: |
+          xcodebuild -project MyBox.xcodeproj -scheme MyBox \
+            -configuration Release -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            build
+      - name: Package IPA
+        working-directory: ios
+        run: |
+          APP=$(find build -name "MyBox.app" -path "*Release-iphoneos*" | head -1)
+          echo "APP=$APP"
+          test -n "$APP"
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry mybox-1.0.0-ios-unsigned.ipa Payload
+          shasum -a 256 mybox-1.0.0-ios-unsigned.ipa
+          ls -lh mybox-1.0.0-ios-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mybox-1.0.0-ios-unsigned
+          path: ios/mybox-1.0.0-ios-unsigned.ipa
