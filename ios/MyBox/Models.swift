@@ -79,10 +79,15 @@ struct Vod: Decodable, Identifiable, Hashable {
     var vodDirector: String
     var vodPlayFrom: String
     var vodPlayUrl: String
+    /// 评分原始值（采集站 vod_score / vod_douban_score，可能是字符串或数字，缺失为空）
+    var vodScore: String
+    /// 一句话简介（vod_blurb），缺失时回落 vod_content
+    var vodBlurb: String
     var id: String { vodId }
     enum CodingKeys: String, CodingKey {
         case vod_id, vod_name, vod_pic, vod_remarks, vod_year, vod_area
         case type_name, vod_content, vod_actor, vod_director, vod_play_from, vod_play_url
+        case vod_score, vod_douban_score, vod_blurb
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -100,6 +105,33 @@ struct Vod: Decodable, Identifiable, Hashable {
         vodDirector = (try? c.decode(String.self, forKey: .vod_director)) ?? ""
         vodPlayFrom = (try? c.decode(String.self, forKey: .vod_play_from)) ?? ""
         vodPlayUrl = (try? c.decode(String.self, forKey: .vod_play_url)) ?? ""
+        // 评分字段各站类型不一：字符串 "8.5" / 数字 8.5 / 整数 8 都接
+        func scoreText(_ key: CodingKeys) -> String {
+            if let v = try? c.decode(Double.self, forKey: key) { return String(v) }
+            return (try? c.decode(String.self, forKey: key)) ?? ""
+        }
+        let douban = scoreText(.vod_douban_score)
+        vodScore = douban.isEmpty ? scoreText(.vod_score) : douban
+        vodBlurb = (try? c.decode(String.self, forKey: .vod_blurb)) ?? ""
+    }
+    /// 可显示的评分（0–10 之间才算有数据）；无评分返回 nil，界面不显示徽章、不编造
+    var rating: Double? {
+        guard let v = Double(vodScore.trimmingCharacters(in: .whitespaces)),
+              v > 0, v <= 10 else { return nil }
+        return v
+    }
+    var ratingText: String? {
+        guard let r = rating else { return nil }
+        return String(format: "%.1f", r)
+    }
+    /// 首页 Hero 两行简介：优先 vod_blurb，其次 vod_content，去标签压空白
+    var synopsis: String {
+        let raw = vodBlurb.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? cleanContent : vodBlurb
+        return raw
+            .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
     var cleanContent: String {
         vodContent

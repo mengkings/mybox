@@ -1,9 +1,10 @@
 import SwiftUI
 import Combine
 
-/// 首页按 Apple TV 手机版对齐：全屏沉浸 Hero 轮播（片名大标题居中、类型元数据行、
-/// 白胶囊「播放/详情」+ 圆形「+」收藏、轮播圆点），下方榜单横滑海报行带排名大数字，
-/// 再接分类胶囊与海报网格。深色底，内容避开悬浮毛玻璃底栏。
+/// 首页按孟伟截图风格：沉浸 Hero 轮播（片名大标题、评分徽章有数据才显示、
+/// 简介两行、白胶囊「播放/详情」+ 圆形「+」收藏、轮播圆点），下方「全部分类」
+/// 横滑卡（热门电影/热播剧集/热播综艺等），再接「推荐」海报行与海报网格
+/// （滚动加载保留）。深色底，内容避开悬浮毛玻璃底栏。
 struct HomeView: View {
     @EnvironmentObject var store: Store
     @State private var categories: [VodCategory] = []
@@ -55,11 +56,11 @@ struct HomeView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 heroCarousel
-                categoryChips
+                allCategoriesRow
                 if let error {
                     Text(error).foregroundColor(.red).padding(.horizontal, 20)
                 }
-                if vods.count > 3 { rankingRow }
+                if !vods.isEmpty { recommendRow }
                 posterGrid
                 if loading {
                     ProgressView().tint(.white).frame(maxWidth: .infinity).padding()
@@ -154,16 +155,30 @@ struct HomeView: View {
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
                     .shadow(color: .black.opacity(0.45), radius: 10, y: 3)
-                Text(metadataLine(vod))
-                    .font(.subheadline.weight(.medium))
-                    .foregroundColor(.white.opacity(0.88))
-                    .multilineTextAlignment(.center)
-                    .lineLimit(1)
+                HStack(spacing: 8) {
+                    // 评分徽章：源站有有效评分才显示，没有就不占位
+                    if let rating = vod.ratingText {
+                        RatingBadge(text: rating)
+                    }
+                    Text(metadataLine(vod))
+                        .font(.subheadline.weight(.medium))
+                        .foregroundColor(.white.opacity(0.88))
+                        .lineLimit(1)
+                }
+                if !vod.synopsis.isEmpty {
+                    Text(vod.synopsis)
+                        .font(.subheadline)
+                        .foregroundColor(.white.opacity(0.82))
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .lineSpacing(3)
+                        .padding(.horizontal, 6)
+                }
                 heroButtons(vod)
                     .padding(.top, 8)
             }
             .padding(.horizontal, 24)
-            .padding(.bottom, 52)
+            .padding(.bottom, 64)
             .frame(maxWidth: .infinity)
         }
     }
@@ -216,44 +231,143 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - 分类 / 榜单 / 网格
+    // MARK: - 全部分类 / 推荐 / 网格
 
-    private var categoryChips: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 9) {
-                chip("更新推荐", selected: selectedType == nil) {
-                    selectedType = nil
-                    Task { await reload() }
-                }
-                ForEach(categories) { cat in
-                    chip(cat.typeName, selected: selectedType == cat.typeId) {
-                        selectedType = cat.typeId
+    /// 「全部分类」横滑卡：首卡更新推荐，其余为当前站全部分类；
+    /// 电影/电视剧/综艺等大类按截图叫法显示（热门电影/热播剧集/热播综艺…），
+    /// 子类保留原名。点卡切换分类并刷新（原分类胶囊功能不变）。
+    private var allCategoriesRow: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("全部分类").font(.title3.bold()).foregroundColor(.white)
+                .padding(.horizontal, 20)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    categoryCard(title: "更新推荐", subtitle: "最新更新",
+                                 icon: "sparkles", index: 0,
+                                 selected: selectedType == nil) {
+                        selectedType = nil
                         Task { await reload() }
                     }
+                    ForEach(Array(categories.enumerated()), id: \.element.id) { i, cat in
+                        categoryCard(title: categoryDisplayName(cat.typeName),
+                                     subtitle: categoryDisplayName(cat.typeName) == cat.typeName
+                                         ? "点击查看" : cat.typeName,
+                                     icon: categoryIcon(cat.typeName),
+                                     index: i + 1,
+                                     selected: selectedType == cat.typeId) {
+                            selectedType = cat.typeId
+                            Task { await reload() }
+                        }
+                    }
                 }
+                .padding(.horizontal, 20)
             }
-            .padding(.horizontal, 20)
+            .frame(maxWidth: .infinity)
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var rankingRow: some View {
+    private func categoryDisplayName(_ name: String) -> String {
+        if name.contains("短剧") { return "热播短剧" }
+        if name.contains("电影") { return "热门电影" }
+        if name.contains("电视剧") || name.contains("剧集") || name.contains("连续剧") {
+            return "热播剧集"
+        }
+        if name.contains("综艺") { return "热播综艺" }
+        if name.contains("动漫") || name.contains("动画") { return "热门动漫" }
+        if name.contains("纪录") { return "热门纪录" }
+        return name
+    }
+
+    private func categoryIcon(_ name: String) -> String {
+        if name.contains("短剧") { return "iphone" }
+        if name.contains("电影") { return "film.fill" }
+        if name.contains("电视剧") || name.contains("剧集") || name.contains("连续剧") {
+            return "tv.fill"
+        }
+        if name.contains("综艺") { return "party.popper.fill" }
+        if name.contains("动漫") || name.contains("动画") { return "wand.and.stars" }
+        if name.contains("纪录") { return "globe.asia.australia.fill" }
+        if name.contains("体育") { return "sportscourt.fill" }
+        if name.contains("音乐") { return "music.note" }
+        if name.contains("少儿") || name.contains("儿童") { return "teddybear.fill" }
+        return "square.grid.2x2.fill"
+    }
+
+    private func categoryCard(title: String, subtitle: String, icon: String,
+                              index: Int, selected: Bool,
+                              action: @escaping () -> Void) -> some View {
+        // 卡面底图借当前列表海报（按序轮换）压暗，列表为空时只剩渐变，不假造图
+        let poster = vods.isEmpty ? "" : vods[index % vods.count].vodPic
+        let palettes: [[Color]] = [
+            [Color(red: 0.85, green: 0.25, blue: 0.35), Color(red: 0.45, green: 0.12, blue: 0.45)],
+            [Color(red: 0.15, green: 0.45, blue: 0.95), Color(red: 0.10, green: 0.20, blue: 0.55)],
+            [Color(red: 0.95, green: 0.55, blue: 0.15), Color(red: 0.70, green: 0.20, blue: 0.25)],
+            [Color(red: 0.15, green: 0.70, blue: 0.55), Color(red: 0.08, green: 0.35, blue: 0.45)],
+            [Color(red: 0.60, green: 0.35, blue: 0.95), Color(red: 0.30, green: 0.15, blue: 0.60)],
+            [Color(red: 0.90, green: 0.35, blue: 0.65), Color(red: 0.50, green: 0.15, blue: 0.40)],
+        ]
+        return Button(action: action) {
+            ZStack(alignment: .bottomLeading) {
+                LinearGradient(colors: palettes[index % palettes.count],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                if !poster.isEmpty {
+                    RemoteImage(urlString: poster, placeholderIcon: false)
+                        .opacity(0.45)
+                    LinearGradient(colors: [.black.opacity(0.05), .black.opacity(0.72)],
+                                   startPoint: .top, endPoint: .bottom)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Image(systemName: icon)
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundColor(.white)
+                    Spacer()
+                    Text(title)
+                        .font(.headline).foregroundColor(.white).lineLimit(1)
+                    Text(subtitle)
+                        .font(.caption).foregroundColor(.white.opacity(0.78)).lineLimit(1)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+            .frame(width: 148, height: 92)
+            .clipShape(RoundedRectangle(cornerRadius: 16))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16)
+                    .stroke(selected ? Color.white : Color.white.opacity(0.14),
+                            lineWidth: selected ? 2 : 0.5)
+            )
+            .overlay(alignment: .topTrailing) {
+                if selected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundColor(.white)
+                        .padding(8)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(selected ? "\(title)，已选中" : title)
+    }
+
+    /// 「推荐」海报行：横滑海报卡（评分徽章有数据才显示、备注胶囊、片名/年份）。
+    private var recommendRow: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("热门榜单").font(.title3.bold()).foregroundColor(.white)
-                Text("当前站点最新更新").font(.caption).foregroundColor(.gray)
+                Text("推荐").font(.title3.bold()).foregroundColor(.white)
+                Text(selectedType == nil ? "当前站点最新更新" : "当前分类推荐")
+                    .font(.caption).foregroundColor(.gray)
             }
             .padding(.horizontal, 20)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .bottom, spacing: 20) {
-                    ForEach(Array(vods.prefix(10).enumerated()), id: \.element.id) { i, vod in
+                HStack(alignment: .top, spacing: 14) {
+                    ForEach(Array(vods.prefix(15))) { vod in
                         NavigationLink {
                             if let site = store.currentSite {
                                 DetailView(site: site, vodId: vod.vodId)
                             }
                         } label: {
-                            RankedPosterCard(rank: i + 1, vod: vod)
+                            RecommendPosterCard(vod: vod)
                         }
                         .buttonStyle(.plain)
                     }
@@ -267,7 +381,7 @@ struct HomeView: View {
 
     private var posterGrid: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(selectedType == nil ? "全部推荐" : "分类列表")
+            Text(selectedType == nil ? "更多推荐" : "分类列表")
                 .font(.title3.bold()).foregroundColor(.white)
                 .padding(.horizontal, 20)
             LazyVGrid(columns: [GridItem(.fixed(PosterCard.gridWidth), spacing: 12),
@@ -290,16 +404,6 @@ struct HomeView: View {
             }
             .padding(.horizontal, 20)
         }
-    }
-
-    private func chip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(title, action: action)
-            .lineLimit(1).fixedSize()
-            .font(.subheadline.weight(selected ? .semibold : .regular))
-            .padding(.horizontal, 16).padding(.vertical, 8)
-            .background(selected ? Color.white : Color.white.opacity(0.14), in: Capsule())
-            .foregroundColor(selected ? .black : .white)
-            .buttonStyle(.plain)
     }
 
     private func reload() async {
@@ -327,6 +431,43 @@ struct HomeView: View {
             vods += resp.list
         }
         loading = false
+    }
+}
+
+/// 「推荐」行海报卡：圆角海报 + 评分徽章（有数据才显示）+ 备注胶囊 + 片名/年份。
+struct RecommendPosterCard: View {
+    let vod: Vod
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            ZStack(alignment: .bottomLeading) {
+                RemoteImage(urlString: vod.vodPic)
+                    .frame(width: 122, height: 183)
+                    .clipped()
+                if !vod.vodRemarks.isEmpty {
+                    Text(vod.vodRemarks)
+                        .font(.caption2.weight(.medium)).foregroundColor(.white)
+                        .lineLimit(1)
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .padding(7)
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                if let rating = vod.ratingText {
+                    RatingBadge(text: rating).padding(7)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .shadow(color: .black.opacity(0.45), radius: 10, y: 4)
+            Text(vod.vodName)
+                .font(.subheadline.weight(.medium)).foregroundColor(.white)
+                .lineLimit(1)
+                .frame(width: 122, alignment: .leading)
+            Text([vod.vodYear, vod.typeName].filter { !$0.isEmpty }.joined(separator: " · "))
+                .font(.caption).foregroundColor(.gray).lineLimit(1)
+                .frame(width: 122, alignment: .leading)
+        }
+        .frame(width: 122)
     }
 }
 

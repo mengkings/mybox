@@ -23,6 +23,11 @@ struct PosterCard: View {
                         .padding(7)
                 }
             }
+            .overlay(alignment: .topLeading) {
+                if let rating = vod.ratingText {
+                    RatingBadge(text: rating).padding(7)
+                }
+            }
             .clipShape(RoundedRectangle(cornerRadius: 12))
             Text(vod.vodName).font(.subheadline).lineLimit(1).foregroundColor(.white)
                 .frame(width: Self.gridWidth, alignment: .leading)
@@ -34,33 +39,16 @@ struct PosterCard: View {
     }
 }
 
-/// Apple TV 榜单行：排名大数字压在海报左侧，海报圆角横滑。
-struct RankedPosterCard: View {
-    let rank: Int
-    let vod: Vod
+/// 评分徽章：只有源站给了有效评分（0–10）才显示，无数据不占位、不编造。
+struct RatingBadge: View {
+    let text: String
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(alignment: .bottom, spacing: -16) {
-                Text("\(rank)")
-                    .font(.system(size: 92, weight: .black, design: .rounded))
-                    .foregroundStyle(LinearGradient(colors: [.white, .gray],
-                                                    startPoint: .top, endPoint: .bottom))
-                    .frame(width: rank >= 10 ? 86 : 56, alignment: .trailing)
-                    .lineLimit(1)
-                RemoteImage(urlString: vod.vodPic)
-                .frame(width: 118, height: 176)
-                .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .shadow(color: .black.opacity(0.5), radius: 10, y: 4)
-            }
-            Text(vod.vodName)
-                .font(.subheadline.weight(.medium)).foregroundColor(.white)
-                .lineLimit(1)
-                .frame(width: 150, alignment: .leading)
-            Text([vod.vodYear, vod.typeName].filter { !$0.isEmpty }.joined(separator: " · "))
-                .font(.caption).foregroundColor(.gray).lineLimit(1)
-                .frame(width: 150, alignment: .leading)
-        }
+        Label(text, systemImage: "star.fill")
+            .font(.caption.weight(.bold))
+            .foregroundColor(.black)
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(Color(red: 1, green: 0.78, blue: 0.18), in: Capsule())
+            .accessibilityLabel("评分 \(text)")
     }
 }
 
