@@ -132,15 +132,7 @@ struct HomeView: View {
 
     private func heroPage(_ vod: Vod) -> some View {
         ZStack(alignment: .bottom) {
-            AsyncImage(url: URL(string: vod.vodPic)) { phase in
-                switch phase {
-                case .success(let img):
-                    img.resizable().scaledToFill()
-                default:
-                    Rectangle().fill(Color(white: 0.14))
-                        .overlay(Image(systemName: "film").font(.largeTitle).foregroundColor(.gray))
-                }
-            }
+            RemoteImage(urlString: vod.vodPic)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
 

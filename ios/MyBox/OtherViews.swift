@@ -250,12 +250,7 @@ struct MineView: View {
                 DetailView(site: site, vodId: item.vodId)
             } label: {
                 HStack(spacing: 12) {
-                    AsyncImage(url: URL(string: item.vodPic)) { phase in
-                        switch phase {
-                        case .success(let img): img.resizable().scaledToFill()
-                        default: Rectangle().fill(Color(white: 0.2))
-                        }
-                    }
+                    RemoteImage(urlString: item.vodPic)
                     .frame(width: 44, height: 62).clipped().cornerRadius(6)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(item.vodName).foregroundColor(.white).lineLimit(1)

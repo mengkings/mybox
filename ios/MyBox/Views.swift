@@ -6,15 +6,7 @@ struct PosterCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ZStack(alignment: .bottomLeading) {
-                AsyncImage(url: URL(string: vod.vodPic)) { phase in
-                    switch phase {
-                    case .success(let img):
-                        img.resizable().scaledToFill()
-                    default:
-                        Rectangle().fill(Color(white: 0.16))
-                            .overlay(Image(systemName: "film").foregroundColor(.gray))
-                    }
-                }
+                RemoteImage(urlString: vod.vodPic)
                 .frame(height: 168)
                 .frame(maxWidth: .infinity)
                 .clipped()
@@ -47,15 +39,7 @@ struct RankedPosterCard: View {
                                                     startPoint: .top, endPoint: .bottom))
                     .frame(width: rank >= 10 ? 86 : 56, alignment: .trailing)
                     .lineLimit(1)
-                AsyncImage(url: URL(string: vod.vodPic)) { phase in
-                    switch phase {
-                    case .success(let img):
-                        img.resizable().scaledToFill()
-                    default:
-                        Rectangle().fill(Color(white: 0.16))
-                            .overlay(Image(systemName: "film").foregroundColor(.gray))
-                    }
-                }
+                RemoteImage(urlString: vod.vodPic)
                 .frame(width: 118, height: 176)
                 .clipped()
                 .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -205,12 +189,7 @@ struct DetailView: View {
 
     private func hero(_ vod: Vod) -> some View {
         ZStack(alignment: .bottom) {
-            AsyncImage(url: URL(string: vod.vodPic)) { phase in
-                switch phase {
-                case .success(let img): img.resizable().scaledToFill()
-                default: Rectangle().fill(Color(white: 0.14))
-                }
-            }
+            RemoteImage(urlString: vod.vodPic)
             .frame(height: UIScreen.main.bounds.height * 0.62)
             .frame(maxWidth: .infinity)
             .clipped()

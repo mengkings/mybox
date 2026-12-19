@@ -45,9 +45,17 @@ struct API {
     }
 
     static func home(site: Site, typeId: String?, page: Int) async throws -> CMSResponse {
-        var q = ["ac": "list", "pg": String(page)]
+        // ac=list 不返回 vod_pic（封面为空），必须用 ac=detail 才有图；
+        // detail 不返回 class 分类，首页第一页再补拉 list 合并分类。
+        var q = ["ac": "detail", "pg": String(page)]
         if let t = typeId, !t.isEmpty { q["t"] = t }
-        return try await cms(site: site, query: q)
+        var resp = try await cms(site: site, query: q)
+        if resp.class.isEmpty, page == 1 {
+            if let listResp = try? await cms(site: site, query: ["ac": "list", "pg": "1"]) {
+                resp.class = listResp.class
+            }
+        }
+        return resp
     }
 
     static func detail(site: Site, vodId: String) async throws -> Vod? {
@@ -56,7 +64,7 @@ struct API {
     }
 
     static func search(site: Site, keyword: String) async throws -> [Vod] {
-        let resp = try await cms(site: site, query: ["ac": "list", "wd": keyword])
+        let resp = try await cms(site: site, query: ["ac": "detail", "wd": keyword])
         return resp.list
     }
 
