@@ -26,6 +26,8 @@ targets:
         UILaunchScreen: {}
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
+          NSAllowsArbitraryLoadsInMedia: true
+          NSAllowsArbitraryLoadsInWebContent: true
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft

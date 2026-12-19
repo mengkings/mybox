@@ -56,23 +56,163 @@ struct RankedPosterCard: View {
     }
 }
 
+struct PlayingItem: Identifiable {
+    let title: String
+    var candidates: [(label: String, url: String)]
+    var id: String { title + (candidates.first?.url ?? "") }
+    init(title: String, url: String) {
+        self.title = title
+        self.candidates = [(label: "线路1", url: url)]
+    }
+    init(title: String, candidates: [(label: String, url: String)]) {
+        self.title = title
+        self.candidates = candidates
+    }
+}
+
+/// 播放页：带请求头、失败自动切下一线路、显示具体错误
+struct PlayerScreen: View {
+    let item: PlayingItem
+    var onClose: () -> Void
+    @State private var index = 0
+    @State private var errorText: String?
+    @State private var switching = false
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            if let cand = item.candidates[safe: index] {
+                PlayerView(url: cand.url) { err in
+                    guard !switching else { return }
+                    if index + 1 < item.candidates.count {
+                        switching = true
+                        errorText = "「\(cand.label)」播放失败（\(err)），自动切下一线路…"
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                            index += 1
+                            switching = false
+                        }
+                    } else {
+                        errorText = "播放失败：\(err)\n线路：\(cand.label)\n地址：\(cand.url)"
+                    }
+                }
+                .id(index)
+                .ignoresSafeArea()
+            }
+            VStack {
+                HStack {
+                    Button { onClose() } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.title).foregroundColor(.white.opacity(0.9))
+                    }
+                    Spacer()
+                    if item.candidates.count > 1 {
+                        Button("换线路 \(index + 1)/\(item.candidates.count)") {
+                            errorText = nil
+                            index = (index + 1) % item.candidates.count
+                        }
+                        .font(.subheadline.weight(.medium)).foregroundColor(.white)
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .background(.ultraThinMaterial, in: Capsule())
+                    }
+                }
+                .padding()
+                Spacer()
+                if let errorText {
+                    Text(errorText)
+                        .font(.footnote).foregroundColor(.white)
+                        .multilineTextAlignment(.center)
+                        .padding(14)
+                        .background(Color.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 12))
+                        .padding(.horizontal, 20).padding(.bottom, 40)
+                }
+            }
+        }
+    }
+}
+
 struct PlayerView: UIViewControllerRepresentable {
     let url: String
+    var onError: (String) -> Void = { _ in }
+
+    func makeCoordinator() -> Coordinator { Coordinator(onError: onError) }
+
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let vc = AVPlayerViewController()
-        if let u = URL(string: url) {
-            vc.player = AVPlayer(url: u)
-            vc.player?.play()
+        vc.showsPlaybackControls = true
+        guard let u = Self.normalizedURL(url) else {
+            DispatchQueue.main.async { onError("地址无效") }
+            return vc
         }
+        let headers = [
+            "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+            "Referer": "\(u.scheme ?? "https")://\(u.host ?? "")/",
+            "Accept": "*/*",
+        ]
+        let asset = AVURLAsset(url: u, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+        let playerItem = AVPlayerItem(asset: asset)
+        playerItem.preferredForwardBufferDuration = 8
+        let player = AVPlayer(playerItem: playerItem)
+        player.automaticallyWaitsToMinimizeStalling = true
+        vc.player = player
+        context.coordinator.observe(item: playerItem, player: player)
+        player.play()
         return vc
     }
     func updateUIViewController(_ vc: AVPlayerViewController, context: Context) {}
-}
+    static func dismantleUIViewController(_ vc: AVPlayerViewController, coordinator: Coordinator) {
+        coordinator.stop()
+        vc.player?.pause()
+        vc.player = nil
+    }
 
-struct PlayingItem: Identifiable {
-    let title: String
-    let url: String
-    var id: String { url }
+    static func normalizedURL(_ raw: String) -> URL? {
+        let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let u = URL(string: t), u.scheme?.hasPrefix("http") == true { return u }
+        if let enc = t.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+           let u = URL(string: enc) { return u }
+        return nil
+    }
+
+    final class Coordinator {
+        let onError: (String) -> Void
+        private var statusObs: NSKeyValueObservation?
+        private var failObs: NSObjectProtocol?
+        private var timeout: DispatchWorkItem?
+        private var reported = false
+        init(onError: @escaping (String) -> Void) { self.onError = onError }
+        func observe(item: AVPlayerItem, player: AVPlayer) {
+            statusObs = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+                if item.status == .failed {
+                    self?.report(item.error?.localizedDescription ?? "加载失败")
+                } else if item.status == .readyToPlay {
+                    self?.timeout?.cancel()
+                }
+            }
+            failObs = NotificationCenter.default.addObserver(
+                forName: .AVPlayerItemFailedToPlayToEndTime, object: item, queue: .main
+            ) { [weak self] note in
+                let err = note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
+                self?.report(err?.localizedDescription ?? "播放中断")
+            }
+            let work = DispatchWorkItem { [weak self] in
+                if item.status != .readyToPlay {
+                    self?.report("加载超时（源站无响应或被拦截）")
+                }
+            }
+            timeout = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: work)
+        }
+        private func report(_ msg: String) {
+            guard !reported else { return }
+            reported = true
+            DispatchQueue.main.async { self.onError(msg) }
+        }
+        func stop() {
+            statusObs?.invalidate()
+            timeout?.cancel()
+            if let failObs { NotificationCenter.default.removeObserver(failObs) }
+        }
+    }
 }
 
 /// 详情按 Apple TV 对齐：全屏剧照 Hero、片名居中、元数据行、白胶囊播放 + 圆形收藏。
@@ -135,9 +275,11 @@ struct DetailView: View {
                         VStack(alignment: .leading, spacing: 12) {
                             Text("选集").font(.title3.bold()).foregroundColor(.white)
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 78), spacing: 10)], spacing: 10) {
-                                ForEach(line.episodes) { ep in
+                                ForEach(Array(line.episodes.enumerated()), id: \.offset) { epIndex, ep in
                                     Button(ep.name) {
-                                        playing = PlayingItem(title: "\(vod.vodName) \(ep.name)", url: ep.url)
+                                        playing = PlayingItem(
+                                            title: "\(vod.vodName) \(ep.name)",
+                                            candidates: vod.candidates(episodeName: ep.name, episodeIndex: epIndex))
                                     }
                                     .font(.subheadline).lineLimit(1)
                                     .frame(maxWidth: .infinity).padding(.vertical, 11)
@@ -161,23 +303,16 @@ struct DetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .fullScreenCover(item: $playing) { item in
-            PlayerView(url: item.url).ignoresSafeArea()
-                .overlay(alignment: .topLeading) {
-                    Button {
-                        playing = nil
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.title).foregroundColor(.white.opacity(0.85))
-                    }.padding()
-                }
+            PlayerScreen(item: item) { playing = nil }
         }
         .task {
             do {
                 vod = try await API.detail(site: site, vodId: vodId)
                 if let vod {
                     store.addHistory(vod.saved(site: site))
-                    if autoplay, let first = vod.lines.first?.episodes.first {
-                        playing = PlayingItem(title: vod.vodName, url: first.url)
+                    if autoplay, let first = vod.firstPlayable {
+                        playing = PlayingItem(title: vod.vodName,
+                                              candidates: vod.candidates(episodeName: first.name, episodeIndex: first.index))
                     }
                 }
             } catch {
@@ -215,9 +350,10 @@ struct DetailView: View {
                     .foregroundColor(.white.opacity(0.88))
                     .multilineTextAlignment(.center)
                 HStack(spacing: 12) {
-                    if let first = vod.lines.first?.episodes.first {
+                    if let first = vod.firstPlayable {
                         Button {
-                            playing = PlayingItem(title: vod.vodName, url: first.url)
+                            playing = PlayingItem(title: vod.vodName,
+                                                  candidates: vod.candidates(episodeName: first.name, episodeIndex: first.index))
                         } label: {
                             Label("播放", systemImage: "play.fill")
                                 .font(.headline).foregroundColor(.black)

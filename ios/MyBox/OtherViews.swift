@@ -42,10 +42,11 @@ struct LiveView: View {
                                 ForEach(list) { ch in
                                     HStack {
                                         Button {
-                                            let idx = sourceIndex[ch.id] ?? 0
-                                            if let url = ch.urls[safe: idx] ?? ch.urls.first {
-                                                playing = PlayingItem(title: ch.name, url: url)
-                                            }
+                                            let idx = min(sourceIndex[ch.id] ?? 0, max(ch.urls.count - 1, 0))
+                                            let rotated = Array(ch.urls[idx...]) + Array(ch.urls[..<idx])
+                                            playing = PlayingItem(
+                                                title: ch.name,
+                                                candidates: rotated.enumerated().map { (label: "源\($0.offset + 1)", url: $0.element) })
                                         } label: {
                                             HStack {
                                                 Image(systemName: "tv").foregroundColor(.white)
@@ -85,13 +86,7 @@ struct LiveView: View {
             .task { if channels.isEmpty { await load() } }
             .refreshable { await load() }
             .fullScreenCover(item: $playing) { item in
-                PlayerView(url: item.url).ignoresSafeArea()
-                    .overlay(alignment: .topLeading) {
-                        Button { playing = nil } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.title).foregroundColor(.white.opacity(0.85))
-                        }.padding()
-                    }
+                PlayerScreen(item: item) { playing = nil }
             }
         }
     }

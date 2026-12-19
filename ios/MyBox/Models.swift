@@ -119,10 +119,10 @@ struct Vod: Decodable, Identifiable, Hashable {
             return (name: i < froms.count && !froms[i].isEmpty ? froms[i] : "线路\(i + 1)", episodes: eps)
         }.filter { !$0.episodes.isEmpty }
         .sorted { a, b in
-            // m3u8 直链线路优先（分享页线路 AVPlayer 播不了）
-            let am = a.name.lowercased().contains("m3u8") || (a.episodes.first?.url.contains(".m3u8") ?? false)
-            let bm = b.name.lowercased().contains("m3u8") || (b.episodes.first?.url.contains(".m3u8") ?? false)
-            return am && !bm
+            // 真 m3u8/mp4 直链优先，分享页/网页线路垫底（AVPlayer 播不了）
+            let sa = a.episodes.map(\.playScore).max() ?? 0
+            let sb = b.episodes.map(\.playScore).max() ?? 0
+            return sa > sb
         }
     }
 }
@@ -131,6 +131,40 @@ struct Episode: Identifiable, Hashable {
     var name: String
     var url: String
     var id: String { url + name }
+    /// 可播性打分：m3u8/mp4 直链最高，分享页/网页最低
+    var playScore: Int {
+        let u = url.lowercased()
+        if u.contains(".m3u8") { return 100 }
+        if u.contains(".mp4") || u.contains(".mov") { return 80 }
+        if u.contains("/share/") || u.hasSuffix(".html") || u.contains("youku.com") || u.contains("iqiyi.com") || u.contains("qq.com") { return 0 }
+        return 40
+    }
+    var playable: Bool { playScore >= 40 }
+}
+
+extension Vod {
+    /// 同一集在各线路的候选地址（可播优先），播放失败自动切下一条
+    func candidates(episodeName: String, episodeIndex: Int) -> [(label: String, url: String)] {
+        var out: [(String, String, Int)] = []
+        for line in lines {
+            let ep = line.episodes.first { $0.name == episodeName }
+                ?? line.episodes[safe: episodeIndex]
+                ?? line.episodes.first
+            if let ep, !out.contains(where: { $0.1 == ep.url }) {
+                out.append((line.name, ep.url, ep.playScore))
+            }
+        }
+        return out.sorted { $0.2 > $1.2 }.map { (label: $0.0, url: $0.1) }
+    }
+    var firstPlayable: (name: String, index: Int)? {
+        for line in lines {
+            if let i = line.episodes.firstIndex(where: { $0.playable }) {
+                return (line.episodes[i].name, i)
+            }
+        }
+        if let first = lines.first?.episodes.first { return (first.name, 0) }
+        return nil
+    }
 }
 
 struct CMSResponse: Decodable {
