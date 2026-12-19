@@ -20,7 +20,7 @@ android {
 
     defaultConfig {
         applicationId = "com.mengwei.mybox"
-        minSdk = 22 // legacy Android 5.1 frozen floor: API 22 (literal, no catalog/flavor override)
+        minSdk = 26 // compile-time floor only: passes library minSdk declarations; binary manifest patched back to 22 post-build for Android 5.1 legacy package. Catalog minSdk stays 22 as legacy flag (disables Chaquopy/Python spider).
         targetSdk = libs.versions.targetSdk.get().toInt()
         // Release workflow supplies version values; local debug keeps current defaults.
         versionCode = (project.findProperty("MYBOX_VERSION_CODE") as String?)?.toIntOrNull() ?: 100
