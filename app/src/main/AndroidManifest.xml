@@ -57,6 +57,11 @@
         android:theme="@style/AppTheme.NoActionBar"
         android:usesCleartextTraffic="true">
 
+        <meta-data
+            android:name="android.app.lib_name"
+            android:value="main"
+            tools:replace="android:value" />
+
         <activity
             android:name=".ui.ComposeTestActivity"
             android:exported="false"
