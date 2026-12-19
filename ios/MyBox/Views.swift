@@ -258,6 +258,44 @@ struct PlayerView: UIViewControllerRepresentable {
     }
 }
 
+/// 流式换行布局：子视图从左到右排，超宽自动折到下一排，完整显示不横滑。
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 9
+    var lineSpacing: CGFloat = 9
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0
+        for sub in subviews {
+            let size = sub.sizeThatFits(.unspecified)
+            if x > 0, x + size.width > maxWidth {
+                x = 0
+                y += rowHeight + lineSpacing
+                rowHeight = 0
+            }
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+        return CGSize(width: maxWidth == .infinity ? x : maxWidth,
+                      height: y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, rowHeight: CGFloat = 0
+        for sub in subviews {
+            let size = sub.sizeThatFits(.unspecified)
+            if x > bounds.minX, x + size.width > bounds.maxX {
+                x = bounds.minX
+                y += rowHeight + lineSpacing
+                rowHeight = 0
+            }
+            sub.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+    }
+}
+
 /// 详情按 Apple TV 对齐：全屏剧照 Hero、片名居中、元数据行、白胶囊播放 + 圆形收藏。
 struct DetailView: View {
     @EnvironmentObject var store: Store
@@ -304,22 +342,21 @@ struct DetailView: View {
                         .padding(.horizontal, 20)
                     }
                     if vod.lines.count > 1 {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 9) {
-                                ForEach(Array(vod.lines.enumerated()), id: \.offset) { i, line in
-                                    Button(line.name) { lineIndex = i }
-                                        .lineLimit(1).fixedSize()
-                                        .font(.subheadline.weight(i == lineIndex ? .semibold : .regular))
-                                        .padding(.horizontal, 16).padding(.vertical, 8)
-                                        .background(i == lineIndex ? Color.white : Color.white.opacity(0.14),
-                                                    in: Capsule())
-                                        .foregroundColor(i == lineIndex ? .black : .white)
-                                        .buttonStyle(.plain)
-                                }
+                        // 线路胶囊流式换行：两三排内完整显示，不横滑
+                        FlowLayout(spacing: 9, lineSpacing: 9) {
+                            ForEach(Array(vod.lines.enumerated()), id: \.offset) { i, line in
+                                Button(line.name) { lineIndex = i }
+                                    .lineLimit(1).fixedSize()
+                                    .font(.subheadline.weight(i == lineIndex ? .semibold : .regular))
+                                    .padding(.horizontal, 16).padding(.vertical, 8)
+                                    .background(i == lineIndex ? Color.white : Color.white.opacity(0.14),
+                                                in: Capsule())
+                                    .foregroundColor(i == lineIndex ? .black : .white)
+                                    .buttonStyle(.plain)
                             }
-                            .padding(.horizontal, 20)
                         }
-                        .frame(maxWidth: .infinity)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 20)
                     }
                     if let line = vod.lines[safe: lineIndex] ?? vod.lines.first {
                         VStack(alignment: .leading, spacing: 12) {
