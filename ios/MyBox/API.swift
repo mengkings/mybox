@@ -20,6 +20,12 @@ struct API {
     }
 
     static func loadConfig(_ urlString: String) async throws -> TVBoxConfig {
+        // 猫爪源（index.js.md5 / index.js）：起内嵌 Node 引擎跑脚本，
+        // 再从本地服务 /config 拿站点表
+        if CatNodeEngine.isCatSource(urlString) {
+            try await CatNodeEngine.shared.ensureStarted(sourceURL: urlString)
+            return try await loadCatConfig()
+        }
         let data = try await fetchData(urlString)
         // 配置里可能带 // 注释，粗清理
         if let cfg = try? JSONDecoder().decode(TVBoxConfig.self, from: data) { return cfg }
@@ -44,7 +50,79 @@ struct API {
         return resp
     }
 
+    // MARK: - 猫爪站（本地 Node 引擎）
+
+    private static func loadCatConfig() async throws -> TVBoxConfig {
+        let data = try await fetchData("\(CatNodeEngine.baseURL)/config")
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let video = obj["video"] as? [String: Any],
+              let rawSites = video["sites"] as? [[String: Any]] else {
+            throw APIError.badData
+        }
+        let sites = rawSites.compactMap { s -> Site? in
+            guard let api = s["api"] as? String, api.hasPrefix("/spider/") else { return nil }
+            let key = (s["key"] as? String) ?? api
+            let name = (s["name"] as? String) ?? key
+            let type = (s["type"] as? Int) ?? 3
+            return Site(key: key, name: name, type: type, api: api)
+        }
+        guard !sites.isEmpty else { throw APIError.badData }
+        return TVBoxConfig(sites: sites, lives: [])
+    }
+
+    /// POST /spider/:key/:type/<action>，body 为 JSON，返回原始 Data
+    private static func spiderCall(site: Site, action: String,
+                                   body: [String: Any]) async throws -> Data {
+        guard let url = URL(string: "\(CatNodeEngine.baseURL)\(site.api)/\(action)") else {
+            throw APIError.badURL
+        }
+        var req = URLRequest(url: url, timeoutInterval: 60)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, _) = try await URLSession.shared.data(for: req)
+        return data
+    }
+
+    private static func spiderCMS(site: Site, action: String,
+                                  body: [String: Any]) async throws -> CMSResponse {
+        let data = try await spiderCall(site: site, action: action, body: body)
+        guard let resp = try? JSONDecoder().decode(CMSResponse.self, from: data) else {
+            throw APIError.badData
+        }
+        return resp
+    }
+
+    /// 猫爪播放解析：flag=线路名，id=集 token，返回真实地址与请求头
+    static func spiderPlay(site: Site, flag: String, id: String) async throws
+        -> (url: String, headers: [String: String]) {
+        let data = try await spiderCall(site: site, action: "play",
+                                        body: ["flag": flag, "id": id])
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let url = obj["url"] as? String, url.hasPrefix("http") else {
+            throw APIError.badData
+        }
+        var headers: [String: String] = [:]
+        if let h = obj["header"] as? [String: Any] {
+            for (k, v) in h { headers[k] = "\(v)" }
+        }
+        return (url, headers)
+    }
+
     static func home(site: Site, typeId: String?, page: Int) async throws -> CMSResponse {
+        if site.isSpider {
+            if let t = typeId, !t.isEmpty {
+                return try await spiderCMS(site: site, action: "category",
+                                           body: ["id": t, "page": page, "filter": true,
+                                                  "extend": [String: String]()])
+            }
+            var resp = try await spiderCMS(site: site, action: "home", body: ["filter": true])
+            if resp.list.isEmpty,
+               let vod = try? await spiderCMS(site: site, action: "homeVod", body: [:]) {
+                resp.list = vod.list
+            }
+            return resp
+        }
         // ac=list 不返回 vod_pic（封面为空），必须用 ac=detail 才有图；
         // detail 不返回 class 分类，首页第一页再补拉 list 合并分类。
         var q = ["ac": "detail", "pg": String(page)]
@@ -59,11 +137,20 @@ struct API {
     }
 
     static func detail(site: Site, vodId: String) async throws -> Vod? {
+        if site.isSpider {
+            let resp = try await spiderCMS(site: site, action: "detail", body: ["id": [vodId]])
+            return resp.list.first
+        }
         let resp = try await cms(site: site, query: ["ac": "detail", "ids": vodId])
         return resp.list.first
     }
 
     static func search(site: Site, keyword: String) async throws -> [Vod] {
+        if site.isSpider {
+            let resp = try await spiderCMS(site: site, action: "search",
+                                           body: ["wd": keyword, "quick": false, "page": 1])
+            return resp.list
+        }
         let resp = try await cms(site: site, query: ["ac": "detail", "wd": keyword])
         return resp.list
     }

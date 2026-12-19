@@ -16,6 +16,9 @@ packages:
   KSPlayer:
     url: https://github.com/kingslay/KSPlayer.git
     exactVersion: 2.3.4
+  # 内嵌 Node.js（猫爪源引擎），本地包 wrapper 指向官方二进制
+  NodeMobilePkg:
+    path: NodeMobilePkg
 targets:
   MyBox:
     type: application
@@ -25,6 +28,8 @@ targets:
     dependencies:
       - package: KSPlayer
         product: KSPlayer
+      - package: NodeMobilePkg
+        product: NodeMobile
     info:
       path: MyBox/Info.plist
       properties:

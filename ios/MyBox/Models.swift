@@ -3,6 +3,10 @@ import Foundation
 struct TVBoxConfig: Decodable {
     var sites: [Site] = []
     var lives: [LiveSource] = []
+    init(sites: [Site], lives: [LiveSource]) {
+        self.sites = sites
+        self.lives = lives
+    }
     enum CodingKeys: String, CodingKey { case sites, lives }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -17,8 +21,11 @@ struct Site: Decodable, Identifiable, Hashable {
     var type: Int
     var api: String
     var id: String { key }
-    /// iOS 只支持采集站 type 0/1；type 3 爬虫站不支持
-    var supported: Bool { type == 0 || type == 1 }
+    /// 猫爪站：api 是本地 Node 引擎的 /spider/:key/:type 路径
+    var isSpider: Bool { api.hasPrefix("/spider/") }
+    /// 采集站 type 0/1 + 猫爪站（内嵌 Node 运行时跑爬虫脚本）可用；
+    /// 其余 type 3 JAR 爬虫站仍不支持
+    var supported: Bool { type == 0 || type == 1 || isSpider }
     var cleanName: String {
         name.replacingOccurrences(of: "┃", with: " ").trimmingCharacters(in: .whitespaces)
     }
@@ -32,6 +39,9 @@ struct Site: Decodable, Identifiable, Hashable {
         return s
     }
     enum CodingKeys: String, CodingKey { case key, name, type, api }
+    init(key: String, name: String, type: Int, api: String) {
+        self.key = key; self.name = name; self.type = type; self.api = api
+    }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         key = (try? c.decode(String.self, forKey: .key)) ?? UUID().uuidString
@@ -145,7 +155,8 @@ struct Vod: Decodable, Identifiable, Hashable {
         return groups.enumerated().map { i, g in
             let eps = g.components(separatedBy: "#").compactMap { part -> Episode? in
                 let kv = part.components(separatedBy: "$")
-                guard kv.count >= 2, kv[1].hasPrefix("http") else { return nil }
+                // 猫爪站集地址是播放 token（非 http），点播时经 play 接口换真实地址
+                guard kv.count >= 2, !kv[1].isEmpty else { return nil }
                 return Episode(name: kv[0].isEmpty ? "播放" : kv[0], url: kv[1])
             }
             return (name: i < froms.count && !froms[i].isEmpty ? froms[i] : "线路\(i + 1)", episodes: eps)

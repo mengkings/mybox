@@ -1,5 +1,7 @@
 import SwiftUI
 
+// MARK: - 直播（浅色列表）
+
 struct LiveView: View {
     @EnvironmentObject var store: Store
     @State private var channels: [LiveChannel] = []
@@ -22,17 +24,17 @@ struct LiveView: View {
         NavigationStack {
             Group {
                 if store.effectiveLiveURL.isEmpty {
-                    Text("先在首页填源地址，直播会随源带入；或到「我的」单独填直播地址")
+                    Text("先在首页填源地址，直播会随源带入；或到「设置」单独填直播地址")
                         .foregroundColor(.gray).padding()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if loading && channels.isEmpty {
-                    ProgressView().tint(.white)
+                    ProgressView()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if let error, channels.isEmpty {
                     VStack(spacing: 12) {
                         Text(error).foregroundColor(.red)
                         Button("重试") { Task { await load() } }
-                            .foregroundColor(.white)
+                            .foregroundColor(.miraBlue)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
@@ -51,8 +53,8 @@ struct LiveView: View {
                                             playing = it
                                         } label: {
                                             HStack {
-                                                Image(systemName: "tv").foregroundColor(.white)
-                                                Text(ch.name).foregroundColor(.white)
+                                                Image(systemName: "tv").foregroundColor(.miraBlue)
+                                                Text(ch.name).foregroundColor(.black)
                                                 Spacer()
                                                 Text("\(ch.urls.count) 源")
                                                     .font(.caption).foregroundColor(.gray)
@@ -65,27 +67,27 @@ struct LiveView: View {
                                                 sourceIndex[ch.id] = (cur + 1) % ch.urls.count
                                             }
                                             .font(.caption)
-                                            .foregroundColor(.white)
+                                            .foregroundColor(.miraBlue)
                                             .padding(.horizontal, 10).padding(.vertical, 5)
-                                            .background(Color.white.opacity(0.14), in: Capsule())
+                                            .background(Color.black.opacity(0.06), in: Capsule())
                                             .buttonStyle(.plain)
                                         }
                                     }
-                                    .listRowBackground(Color.white.opacity(0.06))
                                 }
                             } header: {
-                                Text(group).foregroundColor(.gray)
+                                Text(group)
                             }
                         }
                         Color.clear.frame(height: 90)
                             .listRowBackground(Color.clear)
                     }
-                    .scrollContentBackground(.hidden)
                 }
             }
-            .background(Color.black)
+            .background(Color.miraBackground)
             .navigationTitle("直播")
-            .task { if channels.isEmpty { await load() } }
+            .task(id: store.effectiveLiveURL) {
+                if !store.effectiveLiveURL.isEmpty { await load() }
+            }
             .refreshable { await load() }
             .fullScreenCover(item: $playing) { item in
                 PlayerScreen(item: item) { playing = nil }
@@ -106,60 +108,208 @@ struct LiveView: View {
     }
 }
 
+// MARK: - 搜索（MiraPlay 风：左侧站点栏 + 右侧 2 列海报网格）
+
+/// 以 sheet 打开（首页顶部搜索钮 / 详情搜索图标），带关闭钮。
+/// 搜 supportedSites 前 12 站并发；左侧栏「全部（n/m）」蓝底白字，
+/// 站点名 + 橙色计数胶囊，点选过滤；右侧卡片右上橙色站点名徽章。
 struct SearchView: View {
     @EnvironmentObject var store: Store
-    @State private var keyword = ""
+    @Environment(\.dismiss) private var dismiss
+    @State private var keyword: String
     @State private var results: [(Site, Vod)] = []
     @State private var searching = false
+    @State private var searched = false
+    @State private var searchedSiteCount = 0
+    /// nil = 全部
+    @State private var selectedSiteKey: String? = nil
+    @FocusState private var fieldFocused: Bool
+
+    init(initialKeyword: String = "") {
+        _keyword = State(initialValue: initialKeyword)
+    }
+
+    private var siteCounts: [(site: Site, count: Int)] {
+        var order: [String] = []
+        var map: [String: (Site, Int)] = [:]
+        for (site, _) in results {
+            if map[site.key] == nil { order.append(site.key) }
+            map[site.key] = (site, (map[site.key]?.1 ?? 0) + 1)
+        }
+        return order.compactMap { map[$0] }
+            .map { (site: $0.0, count: $0.1) }
+            .sorted { $0.count > $1.count }
+    }
+
+    private var filtered: [(Site, Vod)] {
+        guard let key = selectedSiteKey else { return results }
+        return results.filter { $0.0.key == key }
+    }
 
     var body: some View {
         NavigationStack {
-            Group {
-                if searching {
-                    ProgressView().tint(.white)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+            VStack(spacing: 0) {
+                searchBar
+                Divider()
+                if searching && results.isEmpty {
+                    VStack(spacing: 12) {
+                        ProgressView()
+                        Text("正在搜 \(min(store.supportedSites.count, 12)) 个站点…")
+                            .font(.subheadline).foregroundColor(.gray)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if results.isEmpty {
-                    Text(keyword.isEmpty ? "搜全部采集站" : "没搜到")
+                    Text(searched ? "没搜到，换个片名试试" : "搜全部站点（采集站 + 猫爪站）")
                         .foregroundColor(.gray)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    ScrollView {
-                        LazyVGrid(columns: [GridItem(.fixed(PosterCard.gridWidth), spacing: 12),
-                                            GridItem(.fixed(PosterCard.gridWidth), spacing: 12),
-                                            GridItem(.fixed(PosterCard.gridWidth), spacing: 12)],
-                                  spacing: 18) {
-                            ForEach(Array(results.enumerated()), id: \.offset) { _, pair in
-                                NavigationLink {
-                                    DetailView(site: pair.0, vodId: pair.1.vodId)
-                                } label: {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        PosterCard(vod: pair.1)
-                                        Text(pair.0.cleanName).font(.caption2).foregroundColor(.gray)
-                                            .lineLimit(1)
-                                    }
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.horizontal, 20)
-                        .padding(.top, 8)
-                        .padding(.bottom, 120)
+                    HStack(alignment: .top, spacing: 0) {
+                        siteSidebar
+                        Divider()
+                        resultGrid
                     }
                 }
             }
-            .background(Color.black)
-            .navigationTitle("搜索")
-            .searchable(text: $keyword, prompt: "片名")
-            .onSubmit(of: .search) { Task { await search() } }
+            .background(Color.white)
+            .toolbar(.hidden, for: .navigationBar)
+            .onAppear {
+                if !keyword.trimmingCharacters(in: .whitespaces).isEmpty, !searched {
+                    Task { await search() }
+                } else {
+                    fieldFocused = true
+                }
+            }
         }
+    }
+
+    private var searchBar: some View {
+        HStack(spacing: 10) {
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundColor(.black)
+                    .frame(width: 34, height: 34)
+                    .background(Color.black.opacity(0.06), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("关闭搜索")
+            HStack(spacing: 7) {
+                Image(systemName: "magnifyingglass").foregroundColor(.gray)
+                TextField("片名", text: $keyword)
+                    .autocapitalization(.none)
+                    .submitLabel(.search)
+                    .focused($fieldFocused)
+                    .onSubmit { Task { await search() } }
+                if !keyword.isEmpty {
+                    Button {
+                        keyword = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundColor(.gray)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 9)
+            .background(Color.black.opacity(0.06), in: Capsule())
+            Button("搜索") {
+                fieldFocused = false
+                Task { await search() }
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundColor(.miraBlue)
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+    }
+
+    private var siteSidebar: some View {
+        ScrollView {
+            VStack(spacing: 6) {
+                Button {
+                    selectedSiteKey = nil
+                } label: {
+                    Text("全部（\(results.count)/\(searchedSiteCount)）")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(selectedSiteKey == nil ? .white : .black)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(selectedSiteKey == nil ? Color.miraBlue : Color.black.opacity(0.05),
+                                    in: RoundedRectangle(cornerRadius: 9))
+                }
+                .buttonStyle(.plain)
+                ForEach(siteCounts, id: \.site.key) { entry in
+                    Button {
+                        selectedSiteKey = entry.site.key
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(entry.site.cleanName)
+                                .font(.caption.weight(selectedSiteKey == entry.site.key ? .bold : .regular))
+                                .foregroundColor(selectedSiteKey == entry.site.key ? .miraBlue : .black)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                            Spacer(minLength: 2)
+                            Text("\(entry.count)")
+                                .font(.caption2.weight(.bold))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(Color.miraOrange, in: Capsule())
+                        }
+                        .padding(.horizontal, 8).padding(.vertical, 9)
+                        .background(selectedSiteKey == entry.site.key
+                                        ? Color.miraBlue.opacity(0.1) : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 9))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(8)
+        }
+        .frame(width: 110)
+    }
+
+    private var resultGrid: some View {
+        let cardWidth = (UIScreen.main.bounds.width - 110 - 34) / 2
+        return ScrollView {
+            LazyVGrid(columns: [GridItem(.fixed(cardWidth), spacing: 10),
+                                GridItem(.fixed(cardWidth), spacing: 10)],
+                      spacing: 16) {
+                ForEach(Array(filtered.enumerated()), id: \.offset) { _, pair in
+                    NavigationLink {
+                        DetailView(site: pair.0, vodId: pair.1.vodId)
+                    } label: {
+                        PosterCard(vod: pair.1, width: cardWidth, showRating: false)
+                            .overlay(alignment: .topTrailing) {
+                                Text(pair.0.cleanName)
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundColor(.white)
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 6).padding(.vertical, 3)
+                                    .background(Color.miraOrange,
+                                                in: RoundedRectangle(cornerRadius: 5))
+                                    .padding(6)
+                            }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(12)
+        }
+        .frame(maxWidth: .infinity)
     }
 
     private func search() async {
         let kw = keyword.trimmingCharacters(in: .whitespaces)
         guard !kw.isEmpty else { return }
         searching = true
+        searched = true
         results = []
-        let sites = Array(store.supportedSites.prefix(10))
+        selectedSiteKey = nil
+        let sites = Array(store.supportedSites.prefix(12))
+        searchedSiteCount = sites.count
         await withTaskGroup(of: [(Site, Vod)].self) { group in
             for site in sites {
                 group.addTask {
@@ -173,93 +323,349 @@ struct SearchView: View {
     }
 }
 
+// MARK: - 追剧（收藏 + 历史，浅色海报网格）
+
+struct FavoritesView: View {
+    @EnvironmentObject var store: Store
+    /// 从设置页推入时为 true（复用外层导航栈，避免双导航栏）；底栏 tab 时自带导航栈
+    var embedded: Bool = false
+    @State private var segment = 0
+
+    private var items: [SavedItem] {
+        segment == 0 ? store.favorites : store.history
+    }
+
+    var body: some View {
+        if embedded {
+            content
+        } else {
+            NavigationStack { content }
+        }
+    }
+
+    private var content: some View {
+            VStack(spacing: 14) {
+                Picker("", selection: $segment) {
+                    Text("收藏 \(store.favorites.count)").tag(0)
+                    Text("历史 \(store.history.count)").tag(1)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 16)
+
+                if segment == 1, !store.history.isEmpty {
+                    HStack {
+                        Spacer()
+                        Button("清空历史", role: .destructive) { store.clearHistory() }
+                            .font(.subheadline)
+                    }
+                    .padding(.horizontal, 16)
+                }
+
+                if items.isEmpty {
+                    Text(segment == 0 ? "暂无收藏，详情页点「收藏」加入" : "暂无观看历史")
+                        .foregroundColor(.gray)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView {
+                        LazyVGrid(columns: [GridItem(.fixed(PosterCard.gridWidth), spacing: 12),
+                                            GridItem(.fixed(PosterCard.gridWidth), spacing: 12),
+                                            GridItem(.fixed(PosterCard.gridWidth), spacing: 12)],
+                                  spacing: 18) {
+                            ForEach(items) { item in
+                                savedCard(item)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 120)
+                    }
+                }
+            }
+            .padding(.top, 8)
+            .background(Color.miraBackground)
+            .navigationTitle("追剧")
+    }
+
+    @ViewBuilder
+    private func savedCard(_ item: SavedItem) -> some View {
+        if let site = store.supportedSites.first(where: { $0.key == item.siteKey }) {
+            NavigationLink {
+                DetailView(site: site, vodId: item.vodId)
+            } label: {
+                SavedPosterCard(item: item)
+            }
+            .buttonStyle(.plain)
+        } else {
+            SavedPosterCard(item: item)
+                .opacity(0.45)
+                .overlay(alignment: .top) {
+                    Text("站点不在当前源")
+                        .font(.caption2.weight(.bold)).foregroundColor(.white)
+                        .padding(.horizontal, 6).padding(.vertical, 3)
+                        .background(Color.black.opacity(0.6),
+                                    in: RoundedRectangle(cornerRadius: 5))
+                        .padding(.top, 6)
+                }
+        }
+    }
+}
+
+struct SavedPosterCard: View {
+    let item: SavedItem
+    var body: some View {
+        VStack(alignment: .center, spacing: 6) {
+            RemoteImage(urlString: item.vodPic)
+                .frame(width: PosterCard.gridWidth, height: PosterCard.gridWidth * 1.42)
+                .clipped()
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            Text(item.vodName)
+                .font(.subheadline.weight(.medium)).foregroundColor(.black)
+                .multilineTextAlignment(.center).lineLimit(1)
+                .frame(width: PosterCard.gridWidth)
+            Text([item.siteName, item.remarks].filter { !$0.isEmpty }.joined(separator: " · "))
+                .font(.caption).foregroundColor(.gray)
+                .multilineTextAlignment(.center).lineLimit(1)
+                .frame(width: PosterCard.gridWidth)
+        }
+        .frame(width: PosterCard.gridWidth)
+    }
+}
+
+// MARK: - 设置（浅色分组白卡）
+
 struct MineView: View {
     @EnvironmentObject var store: Store
-    @State private var configInput = ""
     @State private var liveInput = ""
+    @State private var showSourceSettings = false
+
+    private var currentSourceName: String {
+        if store.configURL.isEmpty { return "未设置" }
+        if let hit = store.sourceHistory.first(where: { $0.url == store.configURL }) {
+            return hit.name
+        }
+        return EmptySourceView.defaultName(for: store.configURL)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    sectionTitle("视频源")
+                    card {
+                        Button {
+                            showSourceSettings = true
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "play.rectangle.fill")
+                                    .font(.title3).foregroundColor(.miraBlue)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(currentSourceName)
+                                        .font(.body.weight(.medium)).foregroundColor(.black)
+                                        .lineLimit(1)
+                                    Text(store.configURL.isEmpty ? "点按设置视频源" : store.configURL)
+                                        .font(.caption).foregroundColor(.gray)
+                                        .lineLimit(1).truncationMode(.middle)
+                                }
+                                Spacer()
+                                if store.loadingConfig {
+                                    ProgressView()
+                                } else {
+                                    Image(systemName: "chevron.right")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundColor(.gray)
+                                }
+                            }
+                            .padding(16)
+                        }
+                        .buttonStyle(.plain)
+                        if let e = store.configError {
+                            Divider().padding(.leading, 16)
+                            Text(e).foregroundColor(.red).font(.footnote)
+                                .padding(.horizontal, 16).padding(.vertical, 10)
+                        }
+                        Divider().padding(.leading, 16)
+                        Text("可用站点 \(store.supportedSites.count) 个（采集站 + 猫爪站）"
+                             + (store.unsupportedCount > 0 ? "，另有 \(store.unsupportedCount) 个 iOS 不支持" : ""))
+                            .font(.footnote).foregroundColor(.gray)
+                            .padding(.horizontal, 16).padding(.vertical, 10)
+                    }
+
+                    sectionTitle("直播源")
+                    card {
+                        VStack(alignment: .leading, spacing: 10) {
+                            TextField("https://…/live.txt 或 .m3u（留空用视频源自带）", text: $liveInput)
+                                .autocapitalization(.none).keyboardType(.URL)
+                                .foregroundColor(.black)
+                                .padding(.horizontal, 12).padding(.vertical, 10)
+                                .background(Color.black.opacity(0.05),
+                                            in: RoundedRectangle(cornerRadius: 10))
+                            HStack {
+                                Text(store.effectiveLiveURL.isEmpty
+                                     ? "当前无直播源" : "当前：\(store.effectiveLiveURL)")
+                                    .font(.caption).foregroundColor(.gray)
+                                    .lineLimit(1).truncationMode(.middle)
+                                Spacer()
+                                Button("保存") {
+                                    store.liveURL = liveInput.trimmingCharacters(in: .whitespaces)
+                                }
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundColor(.miraBlue)
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(16)
+                    }
+
+                    sectionTitle("我的追剧")
+                    card {
+                        NavigationLink {
+                            FavoritesView(embedded: true)
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "heart.fill")
+                                    .font(.title3).foregroundColor(.miraOrange)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("收藏与历史")
+                                        .font(.body.weight(.medium)).foregroundColor(.black)
+                                    Text("收藏 \(store.favorites.count) · 历史 \(store.history.count)")
+                                        .font(.caption).foregroundColor(.gray)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundColor(.gray)
+                            }
+                            .padding(16)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    sectionTitle("关于")
+                    card {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("mybox iOS 1.0.0 · 孟伟 · mengkings")
+                                .font(.subheadline.weight(.medium)).foregroundColor(.black)
+                            Text("空壳播放器，源由自己添加。采集站与猫爪站均可用。")
+                                .font(.footnote).foregroundColor(.gray)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(16)
+                    }
+
+                    Color.clear.frame(height: 110)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+            }
+            .background(Color.miraBackground)
+            .navigationTitle("设置")
+            .sheet(isPresented: $showSourceSettings) {
+                SourceSettingsView()
+            }
+            .onAppear { liveInput = store.liveURL }
+        }
+    }
+
+    private func sectionTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.footnote.weight(.semibold))
+            .foregroundColor(.gray)
+            .padding(.leading, 4)
+    }
+
+    private func card<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(spacing: 0) { content() }
+            .background(Color.white, in: RoundedRectangle(cornerRadius: 16))
+            .shadow(color: .black.opacity(0.05), radius: 8, y: 2)
+    }
+}
+
+// MARK: - 设置视频源（地址 + 名称 + 提交 + 历史记录）
+
+struct SourceSettingsView: View {
+    @EnvironmentObject var store: Store
+    @Environment(\.dismiss) private var dismiss
+    @State private var nameInput = ""
+    @State private var urlInput = ""
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    TextField("https://…/config.json", text: $configInput)
+                    TextField("视频源地址：config.json 或猫爪 index.js.md5", text: $urlInput)
                         .autocapitalization(.none).keyboardType(.URL)
-                        .foregroundColor(.white)
-                    Button("保存并重新加载") {
-                        store.configURL = configInput.trimmingCharacters(in: .whitespaces)
-                        Task { await store.loadConfig() }
+                        .foregroundColor(.black)
+                    TextField("名称（可选）", text: $nameInput)
+                        .foregroundColor(.black)
+                    HStack {
+                        Spacer()
+                        Button("提交") { submit() }
+                            .font(.body.weight(.semibold))
+                            .foregroundColor(urlInput.trimmingCharacters(in: .whitespaces).isEmpty
+                                             ? .gray : .miraBlue)
+                            .disabled(urlInput.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
-                    .foregroundColor(.white)
-                    if store.loadingConfig { ProgressView().tint(.white) }
-                    if let e = store.configError { Text(e).foregroundColor(.red).font(.footnote) }
-                    Text("可用采集站 \(store.supportedSites.count) 个，爬虫站 \(store.unsupportedCount) 个 iOS 不支持")
-                        .font(.footnote).foregroundColor(.gray)
-                } header: {
-                    Text("点播源地址").foregroundColor(.gray)
                 }
                 Section {
-                    TextField("https://…/live.txt 或 .m3u", text: $liveInput)
-                        .autocapitalization(.none).keyboardType(.URL)
-                        .foregroundColor(.white)
-                    Button("保存直播地址") {
-                        store.liveURL = liveInput.trimmingCharacters(in: .whitespaces)
+                    if store.sourceHistory.isEmpty {
+                        Text("暂无历史记录").foregroundColor(.gray)
+                    } else {
+                        ForEach(Array(store.sourceHistory.enumerated()), id: \.element.id) { _, item in
+                            Button {
+                                store.applySource(name: item.name, url: item.url)
+                                dismiss()
+                            } label: {
+                                HStack(spacing: 10) {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(item.name)
+                                            .foregroundColor(.black).lineLimit(1)
+                                        Text(item.url)
+                                            .font(.caption).foregroundColor(.gray)
+                                            .lineLimit(1).truncationMode(.middle)
+                                    }
+                                    Spacer()
+                                    if item.url == store.configURL {
+                                        Image(systemName: "checkmark")
+                                            .foregroundColor(.miraBlue)
+                                    }
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .swipeActions(edge: .trailing) {
+                                Button(role: .destructive) {
+                                    store.deleteSource(item.id)
+                                } label: {
+                                    Label("删除", systemImage: "trash")
+                                }
+                            }
+                        }
                     }
-                    .foregroundColor(.white)
                 } header: {
-                    Text("直播源地址（留空用点播源自带）").foregroundColor(.gray)
+                    Text("历史记录")
+                } footer: {
+                    Text("点选历史记录切换并加载，左滑删除。")
                 }
-                Section {
-                    if store.favorites.isEmpty { Text("暂无").foregroundColor(.gray) }
-                    ForEach(store.favorites) { item in savedRow(item) }
-                } header: {
-                    Text("收藏").foregroundColor(.gray)
-                }
-                Section {
-                    if store.history.isEmpty { Text("暂无").foregroundColor(.gray) }
-                    ForEach(store.history) { item in savedRow(item) }
-                    if !store.history.isEmpty {
-                        Button("清空历史", role: .destructive) { store.clearHistory() }
-                    }
-                } header: {
-                    Text("历史").foregroundColor(.gray)
-                }
-                Section {
-                    Text("mybox iOS 1.0.0 · 孟伟 · mengkings\n采集站可用，爬虫站（type 3）iOS 不支持，电视版可用。")
-                        .font(.footnote).foregroundColor(.gray)
-                }
-                Color.clear.frame(height: 90)
-                    .listRowBackground(Color.clear)
             }
+            .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
-            .background(Color.black)
-            .navigationTitle("我的")
+            .background(Color.miraBackground)
+            .navigationTitle("设置视频源")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("关闭") { dismiss() }
+                }
+            }
             .onAppear {
-                configInput = store.configURL
-                liveInput = store.liveURL
+                if urlInput.isEmpty { urlInput = store.configURL }
             }
         }
     }
 
-    @ViewBuilder
-    private func savedRow(_ item: SavedItem) -> some View {
-        if let site = store.supportedSites.first(where: { $0.key == item.siteKey }) {
-            NavigationLink {
-                DetailView(site: site, vodId: item.vodId)
-            } label: {
-                HStack(spacing: 12) {
-                    RemoteImage(urlString: item.vodPic)
-                    .frame(width: 44, height: 62).clipped().cornerRadius(6)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(item.vodName).foregroundColor(.white).lineLimit(1)
-                        Text("\(item.siteName) · \(item.remarks)")
-                            .font(.caption).foregroundColor(.gray).lineLimit(1)
-                    }
-                }
-            }
-            .listRowBackground(Color.white.opacity(0.06))
-        } else {
-            Text(item.vodName).foregroundColor(.white)
-                .listRowBackground(Color.white.opacity(0.06))
-        }
+    private func submit() {
+        let url = urlInput.trimmingCharacters(in: .whitespaces)
+        guard !url.isEmpty else { return }
+        let name = nameInput.trimmingCharacters(in: .whitespaces)
+        store.applySource(name: name.isEmpty ? EmptySourceView.defaultName(for: url) : name,
+                          url: url)
+        dismiss()
     }
 }

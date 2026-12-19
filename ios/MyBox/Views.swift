@@ -2,51 +2,67 @@ import SwiftUI
 import UIKit
 import KSPlayer
 
+/// MiraPlay 风海报卡：圆角海报 + 右上橙色「评分：x.x」徽章（有评分才显示），
+/// 片名居中黑字在下，年份/类型灰字居中。width 可调（网格/横滑行/搜索共用）。
 struct PosterCard: View {
     let vod: Vod
-    /// 3 列网格卡宽：屏宽减左右边距 20×2 与列距 12×2 后均分，写死防封面原图撑爆溢出。
+    var width: CGFloat = PosterCard.gridWidth
+    /// 是否显示评分徽章（搜索页右上让给站点名徽章时关掉）
+    var showRating: Bool = true
+    /// 3 列网格卡宽：屏宽减左右边距 16×2 与列距 12×2 后均分，写死防封面原图撑爆溢出。
     static var gridWidth: CGFloat {
-        (UIScreen.main.bounds.width - 40 - 24) / 3
+        (UIScreen.main.bounds.width - 32 - 24) / 3
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .center, spacing: 6) {
             ZStack(alignment: .bottomLeading) {
                 RemoteImage(urlString: vod.vodPic)
-                .frame(width: Self.gridWidth, height: Self.gridWidth * 1.5)
-                .clipped()
+                    .frame(width: width, height: width * 1.42)
+                    .clipped()
                 if !vod.vodRemarks.isEmpty {
                     Text(vod.vodRemarks)
                         .font(.caption2.weight(.medium)).foregroundColor(.white)
+                        .lineLimit(1)
                         .padding(.horizontal, 7).padding(.vertical, 3)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .padding(7)
+                        .background(Color.black.opacity(0.55), in: Capsule())
+                        .padding(6)
                 }
             }
-            .overlay(alignment: .topLeading) {
-                if let rating = vod.ratingText {
-                    RatingBadge(text: rating).padding(7)
+            .overlay(alignment: .topTrailing) {
+                if showRating, let rating = vod.ratingText {
+                    RatingBadge(text: rating).padding(6)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            Text(vod.vodName).font(.subheadline).lineLimit(1).foregroundColor(.white)
-                .frame(width: Self.gridWidth, alignment: .leading)
-            Text([vod.vodYear, vod.typeName].filter { !$0.isEmpty }.joined(separator: " · "))
-                .font(.caption).foregroundColor(.gray).lineLimit(1)
-                .frame(width: Self.gridWidth, alignment: .leading)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            Text(vod.vodName)
+                .font(.subheadline.weight(.medium))
+                .foregroundColor(.black)
+                .multilineTextAlignment(.center)
+                .lineLimit(1)
+                .frame(width: width)
+            let sub = [vod.vodYear, vod.typeName].filter { !$0.isEmpty }.joined(separator: " · ")
+            if !sub.isEmpty {
+                Text(sub)
+                    .font(.caption).foregroundColor(.gray)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(1)
+                    .frame(width: width)
+            }
         }
-        .frame(width: Self.gridWidth)
+        .frame(width: width)
     }
 }
 
-/// 评分徽章：只有源站给了有效评分（0–10）才显示，无数据不占位、不编造。
+/// 评分徽章（MiraPlay 风橙底白字「评分：8.5」）：
+/// 只有源站给了有效评分（0–10）才显示，无数据不占位、不编造。
 struct RatingBadge: View {
     let text: String
     var body: some View {
-        Label(text, systemImage: "star.fill")
-            .font(.caption.weight(.bold))
-            .foregroundColor(.black)
-            .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(Color(red: 1, green: 0.78, blue: 0.18), in: Capsule())
+        Text("评分：\(text)")
+            .font(.caption2.weight(.bold))
+            .foregroundColor(.white)
+            .padding(.horizontal, 6).padding(.vertical, 3)
+            .background(Color.miraOrange, in: RoundedRectangle(cornerRadius: 5))
             .accessibilityLabel("评分 \(text)")
     }
 }
@@ -67,6 +83,8 @@ struct PlayingItem: Identifiable {
     var fallbackSites: [Site] = []
     var episodes: [EpisodeOption] = []
     var isLive: Bool = false
+    /// 猫爪站解析返回的播放请求头，合并进 KSPlayer options
+    var headers: [String: String] = [:]
     var id: String { title + (candidates.first?.url ?? "") }
     init(title: String, url: String) {
         self.title = title
@@ -114,7 +132,7 @@ struct PlayerScreen: View {
         ZStack {
             Color.black.ignoresSafeArea()
             if let cand = all[safe: index], let u = Self.normalizedURL(cand.url) {
-                KSVideoPlayer(coordinator: coordinator, url: u, options: Self.makeOptions(for: u))
+                KSVideoPlayer(coordinator: coordinator, url: u, options: Self.makeOptions(for: u, headers: item.headers))
                     .onStateChanged { _, state in handleState(state) }
                     .onPlay { cur, tot in
                         if !scrubbing { current = cur }
@@ -446,16 +464,19 @@ struct PlayerScreen: View {
         return nil
     }
 
-    private static func makeOptions(for u: URL) -> KSOptions {
+    private static func makeOptions(for u: URL, headers: [String: String] = [:]) -> KSOptions {
         // 强制 FFmpeg 内核 + 自动播放（isAutoPlay 默认不可靠，必须显式开）
         KSOptions.firstPlayerType = KSMEPlayer.self
         KSOptions.secondPlayerType = nil
         KSOptions.isAutoPlay = true
         let options = KSOptions()
-        options.appendHeader([
+        var merged: [String: String] = [
             "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
             "Referer": "\(u.scheme ?? "https")://\(u.host ?? "")/",
-        ])
+        ]
+        // 猫爪站解析带回的 headers 优先（Referer/UA/Cookie 等以源站要求为准）
+        for (k, v) in headers { merged[k] = v }
+        options.appendHeader(merged)
         return options
     }
 }
@@ -464,7 +485,7 @@ extension PlayerScreen {
     /// 跨站兜底：同片名搜其他采集站，取可播线路追加
     @MainActor func loadFallback(lastError: String, label: String, url: String) async {
         var found: [(label: String, url: String)] = []
-        for site in item.fallbackSites where site.key != item.excludeSiteKey {
+        for site in item.fallbackSites where site.key != item.excludeSiteKey && !site.isSpider {
             if found.count >= 6 { break }
             guard let hits = try? await API.search(site: site, keyword: item.vodName),
                   let hit = hits.first(where: { $0.vodName == item.vodName }) ?? hits.first,
@@ -526,7 +547,11 @@ struct FlowLayout: Layout {
     }
 }
 
-/// 详情按 Apple TV 对齐：全屏剧照 Hero、片名居中、元数据行、白胶囊播放 + 圆形收藏。
+/// 详情 MiraPlay 风：海报放大模糊压暗取色深底 + 白字内容，
+/// 海报 Hero、片名、元数据、白播放长胶囊（内含首集名小字）、
+/// 搜索/收藏/更多图标行、简介、线路胶囊流式换行（选中白底黑字）、
+/// 选集卡、演职人员横滑（首字圆圈占位，不假造照片）。
+/// 猫爪站集地址是播放 token，点播先 spiderPlay 解析真实地址+headers。
 struct DetailView: View {
     @EnvironmentObject var store: Store
     let site: Site
@@ -537,104 +562,339 @@ struct DetailView: View {
     @State private var error: String?
     @State private var lineIndex = 0
     @State private var playing: PlayingItem?
+    @State private var resolving = false
+    @State private var resolveError: String?
+    @State private var showSearch = false
 
     var body: some View {
-        ScrollView {
-            if loading {
-                ProgressView().tint(.white).padding(.top, 120)
-            } else if let vod {
-                VStack(alignment: .leading, spacing: 20) {
-                    hero(vod)
-                    if !vod.cleanContent.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("简介").font(.title3.bold()).foregroundColor(.white)
-                            Text(vod.cleanContent)
-                                .font(.body).foregroundColor(.white.opacity(0.88))
-                                .lineSpacing(4)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 20)
-                    }
-                    if !vod.vodActor.isEmpty || !vod.vodDirector.isEmpty {
-                        VStack(alignment: .leading, spacing: 4) {
-                            if !vod.vodActor.isEmpty {
-                                Text("主演：\(vod.vodActor)")
-                            }
-                            if !vod.vodDirector.isEmpty {
-                                Text("导演：\(vod.vodDirector)")
-                            }
-                        }
-                        .font(.subheadline).foregroundColor(.gray)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 20)
-                    }
-                    if vod.lines.count > 1 {
-                        // 线路胶囊流式换行：两三排内完整显示，不横滑
-                        FlowLayout(spacing: 9, lineSpacing: 9) {
-                            ForEach(Array(vod.lines.enumerated()), id: \.offset) { i, line in
-                                Button(line.name) { lineIndex = i }
-                                    .lineLimit(1).fixedSize()
-                                    .font(.subheadline.weight(i == lineIndex ? .semibold : .regular))
-                                    .padding(.horizontal, 16).padding(.vertical, 8)
-                                    .background(i == lineIndex ? Color.white : Color.white.opacity(0.14),
-                                                in: Capsule())
-                                    .foregroundColor(i == lineIndex ? .black : .white)
-                                    .buttonStyle(.plain)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 20)
-                    }
-                    if let line = vod.lines[safe: lineIndex] ?? vod.lines.first {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text("选集").font(.title3.bold()).foregroundColor(.white)
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 78), spacing: 10)], spacing: 10) {
-                                ForEach(Array(line.episodes.enumerated()), id: \.offset) { epIndex, ep in
-                                    Button(ep.name) {
-                                        playing = makeItem(vod, name: ep.name, idx: epIndex)
-                                    }
-                                    .font(.subheadline).lineLimit(1)
-                                    .frame(maxWidth: .infinity).padding(.vertical, 11)
-                                    .background(Color.white.opacity(0.12),
-                                                in: RoundedRectangle(cornerRadius: 10))
-                                    .foregroundColor(.white)
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 20)
-                    }
-                    Spacer(minLength: 110)
+        ZStack {
+            background
+            ScrollView {
+                if loading {
+                    ProgressView().tint(.white).padding(.top, 160)
+                        .frame(maxWidth: .infinity)
+                } else if let vod {
+                    content(vod)
+                } else {
+                    Text(error ?? "加载失败").foregroundColor(.white.opacity(0.8))
+                        .padding(.top, 160)
+                        .frame(maxWidth: .infinity)
                 }
-                .frame(width: UIScreen.main.bounds.width)
-            } else {
-                Text(error ?? "加载失败").foregroundColor(.gray).padding(.top, 120)
+            }
+            if resolving {
+                VStack(spacing: 12) {
+                    ProgressView().tint(.white).scaleEffect(1.3)
+                    Text("正在解析播放地址…")
+                        .font(.subheadline).foregroundColor(.white)
+                }
+                .padding(22)
+                .background(Color.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 16))
             }
         }
-        .background(Color.black)
         .ignoresSafeArea(edges: .top)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbarColorScheme(.dark, for: .navigationBar)
         .fullScreenCover(item: $playing) { item in
             PlayerScreen(item: item) { playing = nil }
+        }
+        .sheet(isPresented: $showSearch) {
+            SearchView(initialKeyword: vod?.vodName ?? "")
+        }
+        .alert("播放失败", isPresented: Binding(
+            get: { resolveError != nil },
+            set: { if !$0 { resolveError = nil } }
+        )) {
+            Button("好", role: .cancel) { resolveError = nil }
+        } message: {
+            Text(resolveError ?? "")
         }
         .task {
             do {
                 vod = try await API.detail(site: site, vodId: vodId)
                 if let vod {
                     store.addHistory(vod.saved(site: site))
-                    if autoplay, let first = vod.firstPlayable {
-                        playing = makeItem(vod, name: first.name, idx: first.index)
+                    if autoplay {
+                        await playFirst(vod)
                     }
                 }
             } catch {
                 self.error = error.localizedDescription
             }
             loading = false
+        }
+    }
+
+    /// 海报取色背景：海报全屏放大模糊 + 黑遮罩压暗
+    private var background: some View {
+        ZStack {
+            Color.black
+            if let pic = vod?.vodPic, !pic.isEmpty {
+                RemoteImage(urlString: pic, placeholderIcon: false)
+                    .frame(width: UIScreen.main.bounds.width,
+                           height: UIScreen.main.bounds.height)
+                    .clipped()
+                    .blur(radius: 42)
+                    .overlay(Color.black.opacity(0.58))
+            }
+        }
+        .ignoresSafeArea()
+    }
+
+    private func content(_ vod: Vod) -> some View {
+        VStack(alignment: .leading, spacing: 22) {
+            hero(vod)
+            if !vod.cleanContent.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("简介").font(.title3.bold()).foregroundColor(.white)
+                    Text(vod.cleanContent)
+                        .font(.body).foregroundColor(.white.opacity(0.9))
+                        .lineSpacing(4)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 20)
+            }
+            if vod.lines.count > 1 {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("线路").font(.title3.bold()).foregroundColor(.white)
+                    // 线路胶囊流式换行：两三排内完整显示，不横滑；选中白底黑字
+                    FlowLayout(spacing: 9, lineSpacing: 9) {
+                        ForEach(Array(vod.lines.enumerated()), id: \.offset) { i, line in
+                            Button(line.name) { lineIndex = i }
+                                .lineLimit(1).fixedSize()
+                                .font(.subheadline.weight(i == lineIndex ? .semibold : .regular))
+                                .padding(.horizontal, 16).padding(.vertical, 8)
+                                .background(i == lineIndex ? Color.white : Color.white.opacity(0.16),
+                                            in: Capsule())
+                                .foregroundColor(i == lineIndex ? .black : .white)
+                                .buttonStyle(.plain)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.horizontal, 20)
+            }
+            if let line = vod.lines[safe: lineIndex] ?? vod.lines.first {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("选集").font(.title3.bold()).foregroundColor(.white)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 78), spacing: 10)], spacing: 10) {
+                        ForEach(Array(line.episodes.enumerated()), id: \.offset) { epIndex, ep in
+                            Button(ep.name) {
+                                Task { await play(vod, line: line, ep: ep, epIndex: epIndex) }
+                            }
+                            .font(.subheadline).lineLimit(1)
+                            .frame(maxWidth: .infinity).padding(.vertical, 11)
+                            .background(Color.white.opacity(0.14),
+                                        in: RoundedRectangle(cornerRadius: 10))
+                            .foregroundColor(.white)
+                            .buttonStyle(.plain)
+                            .disabled(resolving)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 20)
+            }
+            castRow(vod)
+            Spacer(minLength: 60)
+        }
+        .frame(width: UIScreen.main.bounds.width)
+    }
+
+    private func hero(_ vod: Vod) -> some View {
+        VStack(spacing: 12) {
+            RemoteImage(urlString: vod.vodPic)
+                .frame(width: 176, height: 250)
+                .clipped()
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .shadow(color: .black.opacity(0.5), radius: 18, y: 8)
+            Text(vod.vodName)
+                .font(.system(size: 28, weight: .bold))
+                .foregroundColor(.white)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+            HStack(spacing: 8) {
+                if let rating = vod.ratingText {
+                    RatingBadge(text: rating)
+                }
+                let meta = [vod.typeName, vod.vodYear, vod.vodArea, vod.vodRemarks]
+                    .filter { !$0.isEmpty }.joined(separator: " · ")
+                if !meta.isEmpty {
+                    Text(meta)
+                        .font(.subheadline)
+                        .foregroundColor(.white.opacity(0.85))
+                        .lineLimit(1)
+                }
+            }
+            if let first = firstEpisode(vod) {
+                Button {
+                    Task { await play(vod, line: first.line, ep: first.ep, epIndex: first.index) }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "play.fill")
+                        Text("播放").font(.headline)
+                        Text(first.ep.name)
+                            .font(.caption)
+                            .foregroundColor(.black.opacity(0.55))
+                            .lineLimit(1)
+                    }
+                    .foregroundColor(.black)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
+                    .background(Color.white, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(resolving)
+                .padding(.horizontal, 20)
+                .padding(.top, 4)
+            }
+            iconRow(vod)
+                .padding(.top, 2)
+        }
+        .padding(.top, 96)
+        .frame(maxWidth: .infinity)
+    }
+
+    /// 搜索 / 收藏 / 更多 图标行（图标 + 小字标签）
+    private func iconRow(_ vod: Vod) -> some View {
+        HStack(spacing: 44) {
+            Button {
+                showSearch = true
+            } label: {
+                iconLabel(icon: "magnifyingglass", title: "搜索")
+            }
+            .buttonStyle(.plain)
+            Button {
+                store.toggleFavorite(vod.saved(site: site))
+            } label: {
+                iconLabel(icon: store.isFavorite(vod.saved(site: site)) ? "heart.fill" : "heart",
+                          title: store.isFavorite(vod.saved(site: site)) ? "已收藏" : "收藏")
+            }
+            .buttonStyle(.plain)
+            Menu {
+                Button {
+                    UIPasteboard.general.string = vod.vodName
+                } label: {
+                    Label("复制片名", systemImage: "doc.on.doc")
+                }
+                ShareLink(item: vod.vodName) {
+                    Label("分享片名", systemImage: "square.and.arrow.up")
+                }
+            } label: {
+                iconLabel(icon: "ellipsis", title: "更多")
+            }
+        }
+        .foregroundColor(.white)
+    }
+
+    private func iconLabel(icon: String, title: String) -> some View {
+        VStack(spacing: 5) {
+            Image(systemName: icon).font(.system(size: 21, weight: .semibold))
+            Text(title).font(.caption)
+        }
+        .frame(width: 56)
+    }
+
+    /// 演职人员横滑：vodActor 按 ,/、/空格拆名，导演置首；
+    /// 头像用首字圆圈占位，不假造照片。
+    @ViewBuilder
+    private func castRow(_ vod: Vod) -> some View {
+        let actors = vod.vodActor
+            .components(separatedBy: CharacterSet(charactersIn: ",，、/ "))
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        let directors = vod.vodDirector
+            .components(separatedBy: CharacterSet(charactersIn: ",，、/ "))
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        if !actors.isEmpty || !directors.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("演职人员").font(.title3.bold()).foregroundColor(.white)
+                    .padding(.horizontal, 20)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 16) {
+                        ForEach(Array(directors.prefix(3).enumerated()), id: \.offset) { _, name in
+                            castCell(name: name, role: "导演")
+                        }
+                        ForEach(Array(actors.prefix(20).enumerated()), id: \.offset) { _, name in
+                            castCell(name: name, role: "演员")
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func castCell(name: String, role: String) -> some View {
+        VStack(spacing: 6) {
+            ZStack {
+                Circle().fill(Color.white.opacity(0.18))
+                Text(String(name.prefix(1)))
+                    .font(.headline).foregroundColor(.white)
+            }
+            .frame(width: 56, height: 56)
+            Text(name)
+                .font(.caption).foregroundColor(.white)
+                .lineLimit(1)
+                .frame(width: 64)
+            Text(role)
+                .font(.caption2).foregroundColor(.white.opacity(0.6))
+        }
+        .frame(width: 64)
+    }
+
+    // MARK: - 播放
+
+    private func firstEpisode(_ vod: Vod) -> (line: (name: String, episodes: [Episode]), ep: Episode, index: Int)? {
+        if site.isSpider {
+            // 猫爪站 token 无可播性可判，直接取第一条线路第一集
+            guard let line = vod.lines.first, let ep = line.episodes.first else { return nil }
+            return (line, ep, 0)
+        }
+        guard let first = vod.firstPlayable else { return nil }
+        for line in vod.lines {
+            if let i = line.episodes.firstIndex(where: { $0.name == first.name }) {
+                return (line, line.episodes[i], i)
+            }
+        }
+        guard let line = vod.lines.first, let ep = line.episodes.first else { return nil }
+        return (line, ep, 0)
+    }
+
+    private func playFirst(_ vod: Vod) async {
+        guard let first = firstEpisode(vod) else { return }
+        await play(vod, line: first.line, ep: first.ep, epIndex: first.index)
+    }
+
+    private func play(_ vod: Vod,
+                      line: (name: String, episodes: [Episode]),
+                      ep: Episode, epIndex: Int) async {
+        if site.isSpider {
+            // 猫爪站：ep.url 是播放 token，先解析真实地址 + headers
+            resolving = true
+            do {
+                let resolved = try await API.spiderPlay(site: site, flag: line.name, id: ep.url)
+                var it = PlayingItem(title: "\(vod.vodName) \(ep.name)",
+                                     candidates: [(label: line.name, url: resolved.url)])
+                it.headers = resolved.headers
+                it.vodName = vod.vodName; it.episodeName = ep.name; it.episodeIndex = epIndex
+                // 播放器内选集的候选是 token、不能直播，猫爪站不提供；
+                // 跨站兜底只用采集站（token 线路播不了）
+                it.excludeSiteKey = site.key
+                it.fallbackSites = store.supportedSites.filter { !$0.isSpider }
+                resolving = false
+                playing = it
+            } catch {
+                resolving = false
+                resolveError = "猫爪站解析失败：\(error.localizedDescription)"
+            }
+        } else {
+            playing = makeItem(vod, name: ep.name, idx: epIndex)
         }
     }
 
@@ -658,68 +918,9 @@ struct DetailView: View {
                               candidates: vod.candidates(episodeName: ep.name, episodeIndex: i))
             }
         }
-        it.excludeSiteKey = site.key; it.fallbackSites = store.supportedSites
+        it.excludeSiteKey = site.key
+        it.fallbackSites = store.supportedSites.filter { !$0.isSpider }
         return it
-    }
-
-    private func hero(_ vod: Vod) -> some View {
-        ZStack(alignment: .bottom) {
-            RemoteImage(urlString: vod.vodPic)
-            .frame(width: UIScreen.main.bounds.width,
-                   height: UIScreen.main.bounds.height * 0.62)
-            .clipped()
-            LinearGradient(
-                stops: [
-                    .init(color: .black.opacity(0.4), location: 0),
-                    .init(color: .clear, location: 0.3),
-                    .init(color: .clear, location: 0.45),
-                    .init(color: .black.opacity(0.75), location: 0.8),
-                    .init(color: .black, location: 1),
-                ],
-                startPoint: .top, endPoint: .bottom)
-            VStack(spacing: 10) {
-                Text(vod.vodName)
-                    .font(.system(size: 34, weight: .heavy))
-                    .foregroundColor(.white)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-                    .shadow(color: .black.opacity(0.45), radius: 10, y: 3)
-                Text([vod.typeName, vod.vodYear, vod.vodArea, vod.vodRemarks]
-                    .filter { !$0.isEmpty }.joined(separator: " · "))
-                    .font(.subheadline.weight(.medium))
-                    .foregroundColor(.white.opacity(0.88))
-                    .multilineTextAlignment(.center)
-                HStack(spacing: 12) {
-                    if let first = vod.firstPlayable {
-                        Button {
-                            playing = makeItem(vod, name: first.name, idx: first.index)
-                        } label: {
-                            Label("播放", systemImage: "play.fill")
-                                .font(.headline).foregroundColor(.black)
-                                .padding(.horizontal, 34).padding(.vertical, 13)
-                                .background(Color.white, in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    Button {
-                        store.toggleFavorite(vod.saved(site: site))
-                    } label: {
-                        Image(systemName: store.isFavorite(vod.saved(site: site)) ? "checkmark" : "plus")
-                            .font(.system(size: 19, weight: .bold))
-                            .foregroundColor(.white)
-                            .frame(width: 47, height: 47)
-                            .background(.ultraThinMaterial, in: Circle())
-                            .overlay(Circle().stroke(Color.white.opacity(0.25), lineWidth: 0.5))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(store.isFavorite(vod.saved(site: site)) ? "取消收藏" : "收藏")
-                }
-                .padding(.top, 8)
-            }
-            .padding(.horizontal, 24)
-            .padding(.bottom, 26)
-            .frame(maxWidth: .infinity)
-        }
     }
 }
 
