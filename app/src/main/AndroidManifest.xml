@@ -3,7 +3,6 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-sdk
-        android:minSdkVersion="22"
         tools:overrideLibrary="coil3.compose,coil3,coil3.network.okhttp,androidx.compose.ui,androidx.compose.foundation,androidx.compose.material3,androidx.activity,androidx.activity.compose,androidx.lifecycle,androidx.lifecycle.runtime,androidx.media3.exoplayer,androidx.media3.ui,androidx.media3.common,androidx.media3.session,androidx.media3.datasource,androidx.media3.extractor,androidx.media3.decoder,androidx.core,androidx.core.splashscreen,androidx.room,androidx.sqlite,androidx.leanback,androidx.recyclerview,androidx.appcompat,androidx.constraintlayout,com.tencent.mmkv,io.coil-kt.coil3" />
 
     <uses-feature
