@@ -4,8 +4,15 @@ import NodeMobile
 /// 猫爪（CatVod）JS 源引擎：内嵌 Node.js 运行时（NodeMobile）跑源脚本，
 /// 脚本在本机 127.0.0.1:9988 起 HTTP 服务，App 再按 CatVod 协议调
 /// /config 与 /spider/:key/:type/{home,category,search,detail,play}。
-/// MiraPlay 能直填王二小就是这个原理；此前 mybox iOS 没引擎，只能用采集站。
 /// 注意：node_start 一个进程只能跑一次，换另一个猫爪源需重启 App。
+///
+/// 1.5.0 闪退防护（1.4.0 输入猫爪源即闪退）：
+/// - 拦截 process.exit：源脚本报错调 exit 会直接退掉整个 App，看起来像闪退。
+/// - chdir 到可写目录 + HOME/TMPDIR 环境：默认 cwd 是沙盒根，脚本写缓存
+///   失败同样可能 exit/抛错。
+/// - stdout/stderr 重定向到日志文件：console.log 写关闭的管道可能 SIGPIPE，
+///   且日志落盘后下次启动可在设置「引擎日志」查看。
+/// - 信号/未捕获异常落盘标记，区分真崩溃与脚本退出。
 final class CatNodeEngine {
     static let shared = CatNodeEngine()
     static let port = 9988
@@ -26,9 +33,54 @@ final class CatNodeEngine {
             case .downloadFailed(let m):
                 return "猫爪源下载失败：\(m)"
             case .startTimeout:
-                return "猫爪引擎启动超时（源脚本下载或初始化太慢），稍后再试"
+                return "猫爪引擎启动超时，详情见设置「引擎日志」"
             }
         }
+    }
+
+    // MARK: - 日志落盘
+
+    static var workDir: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("catvod", isDirectory: true)
+    }
+    static var logURL: URL { workDir.appendingPathComponent("engine.log") }
+
+    static func log(_ msg: String) {
+        let line = "[\(ISO8601DateFormatter().string(from: Date()))] \(msg)\n"
+        let fm = FileManager.default
+        try? fm.createDirectory(at: workDir, withIntermediateDirectories: true)
+        if let h = try? FileHandle(forWritingTo: logURL) {
+            h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close()
+        } else {
+            try? Data(line.utf8).write(to: logURL)
+        }
+    }
+
+    static func readLog() -> String {
+        guard let s = try? String(contentsOf: logURL, encoding: .utf8), !s.isEmpty else {
+            return "暂无日志。填猫爪源启动引擎后，日志会记录在这里。"
+        }
+        return String(s.suffix(20000))
+    }
+
+    private static var crashHandlersInstalled = false
+    private static func installCrashHandlers() {
+        guard !crashHandlersInstalled else { return }
+        crashHandlersInstalled = true
+        NSSetUncaughtExceptionHandler { e in
+            CatNodeEngine.log("未捕获异常: \(e.name.rawValue) \(e.reason ?? "")")
+        }
+        for sig in [SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGPIPE] {
+            signal(sig) { s in
+                // 异步信号安全：只 write 固定标记到日志 fd
+                let msg = "[crash] signal received\n"
+                msg.withCString { _ = write(2, $0, strlen($0)) }
+                signal(s, SIG_DFL)
+                raise(s)
+            }
+        }
+        signal(SIGPIPE, SIG_IGN)
     }
 
     /// 地址是猫爪源：index.js.md5（校验文件，同目录 index.js 为脚本）或直填 index.js
@@ -66,7 +118,8 @@ final class CatNodeEngine {
     }
 
     private func boot(sourceURL: String) async throws {
-        // .md5 是校验文件，脚本是同目录去掉 .md5 的 index.js
+        Self.installCrashHandlers()
+        Self.log("=== 引擎启动 source=\(sourceURL)")
         var scriptURL = sourceURL.trimmingCharacters(in: .whitespaces)
         if scriptURL.lowercased().hasSuffix(".md5") {
             scriptURL = String(scriptURL.dropLast(4))
@@ -75,36 +128,55 @@ final class CatNodeEngine {
         do {
             data = try await API.fetchData(scriptURL)
         } catch {
+            Self.log("脚本下载失败: \(error.localizedDescription)")
             throw EngineError.downloadFailed(error.localizedDescription)
         }
         guard data.count > 100 else { throw EngineError.downloadFailed("脚本为空") }
+        Self.log("脚本下载成功 \(data.count) 字节")
 
         let fm = FileManager.default
-        let dir = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("catvod", isDirectory: true)
+        let dir = Self.workDir
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         try data.write(to: dir.appendingPathComponent("index.js"))
         let bootstrap = dir.appendingPathComponent("bootstrap.js")
         try Self.bootstrapJS.write(to: bootstrap, atomically: true, encoding: .utf8)
 
-        // Node 需要大栈，单独线程跑 node_start（阻塞不返回）
+        // 环境与工作目录：脚本写缓存/临时文件必须落在沙盒可写区
+        setenv("HOME", dir.path, 1)
+        setenv("TMPDIR", NSTemporaryDirectory(), 1)
+        setenv("PORT", "\(Self.port)", 1)
+        fm.changeCurrentDirectoryPath(dir.path)
+
+        // stdout/stderr → 日志文件（防 SIGPIPE + 落盘可查）
+        let logPath = Self.logURL.path
+        if !fm.fileExists(atPath: logPath) { fm.createFile(atPath: logPath, contents: nil) }
+        freopen(logPath, "a", stdout)
+        freopen(logPath, "a", stderr)
+        setvbuf(stdout, nil, _IONBF, 0)
+        setvbuf(stderr, nil, _IONBF, 0)
+        Self.log("node_start 线程启动")
+
         let thread = Thread {
             var args: [UnsafeMutablePointer<CChar>?] = [
                 strdup("node"),
                 strdup(bootstrap.path),
                 nil,
             ]
-            _ = node_start(2, &args)
+            let rc = node_start(2, &args)
+            CatNodeEngine.log("node_start 返回 rc=\(rc)")
         }
-        thread.stackSize = 8 * 1024 * 1024
+        thread.stackSize = 16 * 1024 * 1024
         thread.name = "catvod-node"
         thread.start()
 
-        // 壳脚本还要下载真身 bundle（数 MB），给足 90 秒
-        for _ in 0..<180 {
-            if await Self.healthOK() { return }
+        for i in 0..<180 {
+            if await Self.healthOK() {
+                Self.log("健康检查通过，引擎就绪（约 \(Double(i) * 0.5) 秒）")
+                return
+            }
             try await Task.sleep(nanoseconds: 500_000_000)
         }
+        Self.log("启动超时 90 秒，health 未通")
         throw EngineError.startTimeout
     }
 
@@ -117,35 +189,45 @@ final class CatNodeEngine {
         return String(data: data, encoding: .utf8)?.contains("ok") == true
     }
 
-    /// 引导脚本：定端口、缓存目录；兼容引导壳（下载真身 bundle 再 require）——
-    /// 真身只在 argv[1] 以 index.js 结尾时自启，require 它之前把 argv 指回
-    /// index.js 并清掉禁用自启标记；壳随后因真身未导出 start 抛错属预期，
-    /// 服务已在起，吞掉即可。普通单文件源导出 start 则正常调用。
+    /// 引导脚本：拦截 process.exit（防脚本退掉整个 App）、定 cwd/端口、
+    /// 兼容引导壳（下载真身 bundle 再 require）。
     private static let bootstrapJS = """
     'use strict';
+    const fs = require('fs');
+    const path = require('path');
+    try { process.chdir(__dirname); } catch (e) {}
     process.env.PORT = '\(port)';
     process.env.HOST = '127.0.0.1';
     process.env.CATPAW_CACHE_DIR = __dirname;
+    process.env.HOME = __dirname;
+    const realExit = process.exit.bind(process);
+    process.exit = function (code) {
+      console.log('[catvod] process.exit 被拦截 code=' + code);
+    };
+    process.on('uncaughtException', (e) =>
+      console.log('[catvod] uncaught', e && e.stack || e));
+    process.on('unhandledRejection', (e) =>
+      console.log('[catvod] rejection', e && e.stack || e));
+    console.log('[catvod] bootstrap cwd=' + process.cwd());
     const Module = require('module');
-    const path = require('path');
     const origLoad = Module._load;
     Module._load = function (request, parent, isMain) {
       if (/real-[0-9a-f]+\\.cjs$/i.test(String(request))) {
         process.argv[1] = path.join(__dirname, 'index.js');
         delete process.env.CATVOD_DISABLE_AUTOSTART;
+        console.log('[catvod] 加载真身 ' + request);
       }
       return origLoad.apply(this, arguments);
     };
-    process.on('uncaughtException', (e) => console.log('[catvod] uncaught', e && e.message));
-    process.on('unhandledRejection', (e) => console.log('[catvod] rejection', e && e.message));
     try {
       const m = require('./index.js');
+      console.log('[catvod] index.js 已加载 exports=' + Object.keys(m || {}).join(','));
       if (m && typeof m.start === 'function') {
         Promise.resolve(m.start()).catch((e) =>
           console.log('[catvod] start settled:', e && e.message));
       }
     } catch (e) {
-      console.log('[catvod] require failed:', e && e.message);
+      console.log('[catvod] require failed:', e && e.stack || e);
     }
     """
 }

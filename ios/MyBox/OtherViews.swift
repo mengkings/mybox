@@ -437,6 +437,7 @@ struct MineView: View {
     @State private var liveInput = ""
     @State private var showSourceSettings = false
     @State private var showTMDBSettings = false
+    @State private var showEngineLog = false
     @State private var versionTapCount = 0
     @State private var lastVersionTap: Date?
 
@@ -586,6 +587,16 @@ struct MineView: View {
                         }
                     }
 
+                    card {
+                        Button { showEngineLog = true } label: {
+                            HStack {
+                                Text("引擎日志").foregroundColor(.black)
+                                Spacer()
+                                Image(systemName: "chevron.right").foregroundColor(.gray)
+                            }.padding(16)
+                        }.buttonStyle(.plain)
+                    }
+
                     Color.clear.frame(height: 110)
                 }
                 .padding(.horizontal, 16)
@@ -598,6 +609,9 @@ struct MineView: View {
             }
             .sheet(isPresented: $showTMDBSettings) {
                 TMDBSettingsView()
+            }
+            .sheet(isPresented: $showEngineLog) {
+                EngineLogView()
             }
             .onAppear { liveInput = store.liveURL }
         }
@@ -779,5 +793,22 @@ struct SourceSettingsView: View {
         store.applySource(name: name.isEmpty ? EmptySourceView.defaultName(for: url) : name,
                           url: url)
         dismiss()
+    }
+}
+
+
+// MARK: - 引擎日志（猫爪 Node 引擎落盘日志，闪退后下次启动可看）
+struct EngineLogView: View {
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                Text(CatNodeEngine.readLog())
+                    .font(.system(.footnote, design: .monospaced))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(16)
+                    .textSelection(.enabled)
+            }
+            .navigationTitle("引擎日志")
+        }
     }
 }
