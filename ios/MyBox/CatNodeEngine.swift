@@ -21,7 +21,7 @@ import NodeMobile
 /// - 信号/未捕获异常落盘标记，区分真崩溃与脚本退出。
 final class CatNodeEngine {
     static let shared = CatNodeEngine()
-    static let port = 9988
+    static let port = 9989 // 监督代理端口；源服务直占 9988（写死端口的源也能起）
     static var baseURL: String { "http://127.0.0.1:\(port)" }
 
     private let lock = NSLock()
@@ -344,7 +344,7 @@ final class CatNodeEngine {
         // 环境与工作目录：脚本写缓存/临时文件必须落在沙盒可写区
         setenv("HOME", dir.path, 1)
         setenv("TMPDIR", NSTemporaryDirectory(), 1)
-        setenv("PORT", "\(Self.port)", 1)
+        setenv("PORT", "9988", 1)
         fm.changeCurrentDirectoryPath(dir.path)
 
         // stdout/stderr → 日志文件（防 SIGPIPE + 落盘可查）
@@ -412,7 +412,9 @@ final class CatNodeEngine {
       console.log('[catvod] uncaught', e && e.stack || e));
     process.on('unhandledRejection', (e) =>
       console.log('[catvod] rejection', e && e.stack || e));
-    const PROXY_PORT = 9988;
+    const PROXY_PORT = 9989;
+    const SOURCE_PORT = 9988;
+    let nextBackend = 9990;
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     function log() { console.log('[catvod]', ...arguments); }
     log('supervisor cwd=' + process.cwd());
@@ -461,7 +463,7 @@ final class CatNodeEngine {
         } else {
           // 并行扫后端端口（旧版逐个串行、每口等超时，最坏几十秒）
           const ports = [];
-          for (let p = PROXY_PORT + 1; p <= PROXY_PORT + 40; p++) {
+          for (let p = SOURCE_PORT; p <= SOURCE_PORT + 40; p++) {
             if (p !== exclude) ports.push(p);
           }
           const hit = await Promise.any(ports.map(async (p) => {
@@ -487,12 +489,12 @@ final class CatNodeEngine {
       }
       return 0;
     }
-    async function loadSource(file) {
+    async function loadSource(file, wantedPort) {
       log('loadSource ' + file);
       clearCache();
       // 先不让引导壳自启（argv 指回 bootstrap），由我们显式调 start()
       process.argv[1] = path.join(__dirname, 'bootstrap.js');
-      process.env.PORT = String(PROXY_PORT);
+      process.env.PORT = String(wantedPort);
       let m = require(path.join(__dirname, file));
       log(file + ' exports=' + Object.keys(m || {}).join(','));
       if (!m || typeof m.start !== 'function') {
@@ -503,24 +505,23 @@ final class CatNodeEngine {
         m = require(path.join(__dirname, file));
       } else {
         const ret = await Promise.race([
-          Promise.resolve(m.start()),
+          Promise.resolve(m.start({ port: wantedPort, host: '127.0.0.1' })),
           sleep(90000).then(() => { throw new Error('start 超时'); }),
         ]);
-        const p = extractPort(ret);
+        const p = extractPort(ret) || wantedPort;
         log('start 返回 port=' + p);
-        if (p && p !== PROXY_PORT) {
-          const ok = await waitHealth(p, 0, 30000);
-          if (ok) return { file, mod: m, port: ok };
-        }
+        const ok = await waitHealth(p, 0, 45000);
+        if (ok) return { file, mod: m, port: ok };
       }
-      const port = await waitHealth(0, backendPort, 60000);
+      const port = await waitHealth(wantedPort, 0, 45000);
       if (!port) throw new Error('源服务未就绪（health 不通）');
       return { file, mod: m, port };
     }
     async function switchTo(file, force) {
       if (!force && current && current.file === file && await health(current.port)) return current;
       const prev = current;
-      const next = await loadSource(file); // 失败抛错，prev 仍在跑、代理未切
+      const wanted = prev ? nextBackend++ : SOURCE_PORT;
+      const next = await loadSource(file, wanted); // 失败抛错，prev 仍在跑、代理未切
       backendPort = next.port;
       current = next;
       log('已切换到 ' + file + ' backend=' + next.port);
@@ -608,14 +609,15 @@ final class CatNodeEngine {
         log('监督模式启动失败，回落直连 ' + (e && e.message));
         backendPort = 0;
         current = null;
-        await new Promise((r) => proxy.close(r));
+        try { proxy.closeAllConnections && proxy.closeAllConnections(); } catch (e) {}
+        await Promise.race([new Promise((r) => proxy.close(r)), sleep(2000)]);
         clearCache();
         process.argv[1] = path.join(__dirname, 'index.js');
         delete process.env.CATVOD_DISABLE_AUTOSTART;
-        process.env.PORT = String(PROXY_PORT);
+        process.env.PORT = String(SOURCE_PORT);
         const m = require(path.join(__dirname, initFile));
         if (m && typeof m.start === 'function') {
-          Promise.resolve(m.start()).catch((err) =>
+          Promise.resolve(m.start({ port: SOURCE_PORT })).catch((err) =>
             log('直连 start settled: ' + (err && err.message)));
         }
       })
