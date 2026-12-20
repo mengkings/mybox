@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 enum APIError: LocalizedError {
     case badURL, badData
@@ -12,6 +13,202 @@ enum APIError: LocalizedError {
             return "引擎返回 HTTP \(code)" + (body.isEmpty ? "" : "：\(body)")
         case .message(let m): return m
         }
+    }
+}
+
+
+/// 原生 socket HTTP 下载（仅 http 明文）：绕开 URLSession 的 ATS，
+/// 统一剥 URL 内嵌 userinfo 转 Authorization Basic 头，手动跟随
+/// 重定向（每跳重新剥 userinfo；跳 https 时回落 URLSession）。
+/// 支持 chunked 与 Content-Length；请求 Accept-Encoding: identity。
+enum RawHTTP {
+    static func get(_ urlString: String, timeout: TimeInterval,
+                    headers: [String: String] = [:],
+                    onSize: ((Int64, Int64) -> Void)? = nil) async throws -> Data {
+        try await withCheckedThrowingContinuation { cont in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    cont.resume(returning: try getSync(urlString, timeout: timeout,
+                                                       headers: headers, onSize: onSize))
+                } catch { cont.resume(throwing: error) }
+            }
+        }
+    }
+
+    private static func getSync(_ urlString: String, timeout: TimeInterval,
+                                headers: [String: String],
+                                onSize: ((Int64, Int64) -> Void)?) throws -> Data {
+        var current = urlString
+        var auth: String? = nil
+        var authHost: String? = nil
+        for _ in 0..<10 {
+            guard var comps = URLComponents(string: current),
+                  let host = comps.host, !host.isEmpty else { throw APIError.badURL }
+            if let user = comps.percentEncodedUser.flatMap({ $0.removingPercentEncoding }) ?? comps.user,
+               !user.isEmpty {
+                let pass = comps.percentEncodedPassword.flatMap { $0.removingPercentEncoding } ?? comps.password ?? ""
+                auth = "Basic " + Data("\(user):\(pass)".utf8).base64EncodedString()
+                authHost = host
+            }
+            comps.user = nil; comps.password = nil
+            comps.percentEncodedUser = nil; comps.percentEncodedPassword = nil
+            if comps.scheme?.lowercased() == "https" {
+                // 跳到 https：回落 URLSession（同步等待，当前在后台线程）
+                guard let url = comps.url else { throw APIError.badURL }
+                var req = URLRequest(url: url, timeoutInterval: timeout)
+                req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
+                             forHTTPHeaderField: "User-Agent")
+                if let auth, authHost == host { req.setValue(auth, forHTTPHeaderField: "Authorization") }
+                for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+                let sem = DispatchSemaphore(value: 0)
+                var result: Result<Data, Error> = .failure(APIError.badData)
+                API.session.dataTask(with: req) { data, _, error in
+                    if let data { result = .success(data) }
+                    else { result = .failure(error ?? APIError.badData) }
+                    sem.signal()
+                }.resume()
+                _ = sem.wait(timeout: .now() + timeout + 5)
+                return try result.get()
+            }
+            let port = comps.port ?? 80
+            var path = comps.percentEncodedPath.isEmpty ? "/" : comps.percentEncodedPath
+            if let q = comps.percentEncodedQuery, !q.isEmpty { path += "?" + q }
+            var lines = ["GET \(path) HTTP/1.1",
+                         "Host: \(port == 80 ? host : "\(host):\(port)")",
+                         "User-Agent: Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
+                         "Accept: */*",
+                         "Accept-Encoding: identity",
+                         "Connection: close"]
+            if let auth, authHost == host { lines.append("Authorization: \(auth)") }
+            for (k, v) in headers where k.lowercased() != "authorization" {
+                lines.append("\(k): \(v)")
+            }
+            let request = lines.joined(separator: "\r\n") + "\r\n\r\n"
+            let raw = try exchange(host: host, port: port, request: request,
+                                   timeout: timeout, onSize: onSize)
+            guard let split = raw.range(of: Data("\r\n\r\n".utf8)) else {
+                throw APIError.message("源服务器返回无法解析")
+            }
+            let head = String(data: raw[..<split.lowerBound], encoding: .utf8) ?? ""
+            var body = Data(raw[split.upperBound...])
+            let headLines = head.components(separatedBy: "\r\n")
+            let status = headLines.first.flatMap { Int(String($0.split(separator: " ").dropFirst().first ?? "")) } ?? 0
+            var respHeaders: [String: String] = [:]
+            for line in headLines.dropFirst() {
+                guard let colon = line.firstIndex(of: ":") else { continue }
+                let k = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
+                let v = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+                respHeaders[k] = v
+            }
+            if [301, 302, 303, 307, 308].contains(status),
+               let location = respHeaders["location"],
+               let next = URL(string: location, relativeTo: comps.url)?.absoluteString {
+                current = next
+                continue
+            }
+            if (respHeaders["transfer-encoding"] ?? "").lowercased().contains("chunked") {
+                body = dechunk(body)
+            } else if let len = respHeaders["content-length"].flatMap({ Int($0) }), body.count > len {
+                body = Data(body.prefix(len))
+            }
+            return body
+        }
+        throw APIError.message("源地址重定向次数过多")
+    }
+
+    private static func dechunk(_ data: Data) -> Data {
+        var out = Data()
+        var rest = data
+        while let eol = rest.range(of: Data("\r\n".utf8)) {
+            let sizeText = String(data: rest[..<eol.lowerBound], encoding: .utf8) ?? ""
+            let size = Int(sizeText.split(separator: ";").first?.trimmingCharacters(in: .whitespaces) ?? "", radix: 16) ?? 0
+            rest = Data(rest[eol.upperBound...])
+            if size <= 0 { break }
+            out.append(rest.prefix(size))
+            rest = Data(rest.dropFirst(min(size + 2, rest.count)))
+        }
+        return out.isEmpty ? data : out
+    }
+
+    private static func exchange(host: String, port: Int, request: String,
+                                 timeout: TimeInterval,
+                                 onSize: ((Int64, Int64) -> Void)?) throws -> Data {
+        var hints = addrinfo(ai_flags: 0, ai_family: AF_UNSPEC, ai_socktype: SOCK_STREAM,
+                             ai_protocol: IPPROTO_TCP, ai_addrlen: 0, ai_canonname: nil,
+                             ai_addr: nil, ai_next: nil)
+        var info: UnsafeMutablePointer<addrinfo>? = nil
+        guard getaddrinfo(host, String(port), &hints, &info) == 0, let first = info else {
+            throw APIError.message("无法解析源地址域名 \(host)")
+        }
+        defer { freeaddrinfo(info) }
+        var fd: Int32 = -1
+        var node: UnsafeMutablePointer<addrinfo>? = first
+        while let cur = node {
+            let s = socket(cur.pointee.ai_family, cur.pointee.ai_socktype, cur.pointee.ai_protocol)
+            if s >= 0 {
+                let flags = fcntl(s, F_GETFL, 0)
+                _ = fcntl(s, F_SETFL, flags | O_NONBLOCK)
+                let rc = connect(s, cur.pointee.ai_addr, cur.pointee.ai_addrlen)
+                if rc == 0 {
+                    fd = s
+                } else if errno == EINPROGRESS {
+                    var pfd = pollfd(fd: s, events: Int16(POLLOUT), revents: 0)
+                    if poll(&pfd, 1, Int32(min(timeout, 15) * 1000)) > 0 {
+                        var err: Int32 = 0
+                        var errLen = socklen_t(MemoryLayout<Int32>.size)
+                        getsockopt(s, SOL_SOCKET, SO_ERROR, &err, &errLen)
+                        if err == 0 { fd = s }
+                    }
+                }
+                if fd >= 0 {
+                    _ = fcntl(s, F_SETFL, flags)
+                    break
+                }
+                close(s)
+            }
+            node = cur.pointee.ai_next
+        }
+        guard fd >= 0 else { throw APIError.message("无法连接源服务器 \(host):\(port)") }
+        defer { close(fd) }
+        var tv = timeval(tv_sec: Int(timeout), tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        let reqData = Data(request.utf8)
+        try reqData.withUnsafeBytes { buf in
+            var sent = 0
+            while sent < reqData.count {
+                let n = send(fd, buf.baseAddress!.advanced(by: sent), reqData.count - sent, 0)
+                guard n > 0 else { throw APIError.message("向源服务器发送请求失败") }
+                sent += n
+            }
+        }
+        var out = Data()
+        var chunk = [UInt8](repeating: 0, count: 65536)
+        var total: Int64 = -1
+        var headerBytes = 0
+        while true {
+            let n = recv(fd, &chunk, chunk.count, 0)
+            if n == 0 { break }
+            if n < 0 {
+                if errno == EINTR { continue }
+                if out.isEmpty { throw APIError.message("读取源服务器数据失败（\(errno)）") }
+                break
+            }
+            out.append(contentsOf: chunk[..<n])
+            if let onSize {
+                if headerBytes == 0, let split = out.range(of: Data("\r\n\r\n".utf8)) {
+                    headerBytes = split.upperBound
+                    let head = String(data: out[..<split.lowerBound], encoding: .utf8) ?? ""
+                    for line in head.components(separatedBy: "\r\n") where line.lowercased().hasPrefix("content-length:") {
+                        total = Int64(line.split(separator: ":").last?.trimmingCharacters(in: .whitespaces) ?? "") ?? -1
+                    }
+                }
+                if headerBytes > 0 {
+                    onSize(Int64(max(0, out.count - headerBytes)), total)
+                }
+            }
+        }
+        return out
     }
 }
 
@@ -54,6 +251,8 @@ struct API {
         let pass = comps.percentEncodedPassword.flatMap { $0.removingPercentEncoding } ?? comps.password
         comps.user = nil
         comps.password = nil
+        comps.percentEncodedUser = nil
+        comps.percentEncodedPassword = nil
         guard let url = comps.url else { return nil }
         var req = URLRequest(url: url, timeoutInterval: timeout)
         if let user, !user.isEmpty {
@@ -64,9 +263,18 @@ struct API {
         return req
     }
 
-    static func fetchData(_ urlString: String, timeout: TimeInterval = 12) async throws -> Data {
+    static func fetchData(_ urlString: String, timeout: TimeInterval = 12,
+                          headers: [String: String] = [:]) async throws -> Data {
+        // http 明文走原生 socket 下载：URLSession 受 ATS 管辖，侧载/容器
+        // 环境下即使 Info.plist 已 NSAllowsArbitraryLoads=true，带账号的
+        // http 源及 302 跳 http 明文地址仍被拦报 secure connection
+        // （3.1.0 真机实测 wexfnw 源）。socket 不受 ATS 管辖。
+        if URLComponents(string: urlString)?.scheme?.lowercased() == "http" {
+            return try await RawHTTP.get(urlString, timeout: timeout, headers: headers)
+        }
         guard var req = authenticatedRequest(urlString, timeout: timeout) else { throw APIError.badURL }
         req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
         let (data, _) = try await session.data(for: req)
         return data
     }
@@ -75,6 +283,9 @@ struct API {
     /// 启动页显示「正在下载 index.js (9.1M)」用。
     static func fetchDataProgress(_ urlString: String,
                                   onSize: @escaping (Int64, Int64) -> Void) async throws -> Data {
+        if URLComponents(string: urlString)?.scheme?.lowercased() == "http" {
+            return try await RawHTTP.get(urlString, timeout: 60, onSize: onSize)
+        }
         guard var req = authenticatedRequest(urlString, timeout: 60) else { throw APIError.badURL }
         req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
         let delegate = ProgressDelegate(onSize: onSize)

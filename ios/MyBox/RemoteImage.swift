@@ -126,16 +126,11 @@ struct RemoteImage: View {
     private static func download(resolved: (url: URL?, headers: [String: String]),
                                  url: URL) async -> UIImage? {
         for attempt in 0..<2 {
-            var req = URLRequest(url: url, timeoutInterval: 10)
-            req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
-                         forHTTPHeaderField: "User-Agent")
-            if let host = url.host {
-                req.setValue(host.contains("doubanio.com") ? "https://m.douban.com/movie/" : "https://\(host)/",
-                             forHTTPHeaderField: "Referer")
+            var headers = resolved.headers
+            if let host = url.host, headers["Referer"] == nil {
+                headers["Referer"] = host.contains("doubanio.com") ? "https://m.douban.com/movie/" : "https://\(host)/"
             }
-            for (k, v) in resolved.headers { req.setValue(v, forHTTPHeaderField: k) }
-            if let (data, resp) = try? await API.session.data(for: req),
-               (resp as? HTTPURLResponse)?.statusCode == 200,
+            if let data = try? await API.fetchData(url.absoluteString, timeout: 10, headers: headers),
                let img = downsampled(data, maxPixel: 720) {
                 ImageCache.shared.setObject(img, forKey: url.absoluteString as NSString,
                                             cost: Int(img.size.width * img.size.height * 4))
