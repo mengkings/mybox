@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import KSPlayer
+import AVFoundation
 import MediaPlayer
 import Network
 import UniformTypeIdentifiers
@@ -98,6 +99,8 @@ struct PlayingItem: Identifiable {
     var episodes: [EpisodeOption] = []
     var stills: [Int: String] = [:]
     var poster: String = ""
+    /// TMDB 影视 Logo 图（播放页进度条左上，MiraPlay 同款）
+    var logo: String = ""
     var isLive: Bool = false
     /// 猫爪站解析返回的播放请求头，合并进 KSPlayer options
     var headers: [String: String] = [:]
@@ -167,6 +170,11 @@ struct PlayerScreen: View {
     @State private var subtitleOn = true
     @State private var importedSubs: [(start: Double, end: Double, text: String)] = []
     @State private var showSkipSetting = false
+    @State private var locked = false
+    @State private var showInfo = false
+    @State private var showAudio = false
+    @State private var audioNames: [String] = []
+    @State private var audioSelected = 0
 
     private var base: [(label: String, url: String)] { episodeCandidates ?? item.candidates }
     private var all: [(label: String, url: String)] { base + extra }
@@ -195,6 +203,7 @@ struct PlayerScreen: View {
             // 手势层：单击/双击/长按倍速/滑动音量亮度进度（按播放控制设置）
             Color.clear.contentShape(Rectangle())
                 .gesture(playerGesture)
+                .allowsHitTesting(!locked)
             if DanmakuSettings.enabled, !item.isLive, !danmaku.isEmpty {
                 DanmakuOverlay(comments: danmaku, current: current)
             }
@@ -227,7 +236,24 @@ struct PlayerScreen: View {
                         .padding(.horizontal, 20).padding(.bottom, 110)
                 }
             }
-            if showControls { controls }
+            if locked {
+                // 锁定态只留右上锁钮，点按解锁（MiraPlay 同款位置）
+                VStack {
+                    HStack {
+                        Spacer()
+                        Button { locked = false; showControls = true; scheduleHide() } label: {
+                            Image(systemName: "lock.fill")
+                                .font(.system(size: 19, weight: .medium))
+                                .foregroundColor(.white)
+                                .frame(width: 40, height: 40)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 22).padding(.top, 34)
+            } else if showControls { controls }
         }
         .onAppear {
             episodeName = item.episodeName
@@ -267,78 +293,72 @@ struct PlayerScreen: View {
         .sheet(isPresented: $showLines) { lineSheet }
         .sheet(isPresented: $showSubtitle) { subtitleSheet }
         .sheet(isPresented: $showSkipSetting) { skipSettingSheet }
+        .sheet(isPresented: $showInfo) { infoSheet }
+        .sheet(isPresented: $showAudio) { audioSheet }
         .sheet(isPresented: $showCast) {
             CastSheet(mediaURL: all[safe: index].flatMap { Self.normalizedURL($0.url) }, title: title)
         }
     }
 
+    /// 播放控制层严格照 MiraPlay 截图布局/大小：
+    /// 顶行 时间 网速 文件名 … 电量；左上 关闭/投屏/旋转/画中画，
+    /// 右上 选集/弹幕/倍速/锁定；进度条左上影视 Logo、右上信息 i；
+    /// 底左暂停，底右 原画/播放器/字幕/音轨 文字键。
     private var controls: some View {
-        VStack {
-            HStack(spacing: 12) {
-                Button { onClose() } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.title).foregroundColor(.white.opacity(0.92))
-                }
-                if PlayerSettings.showEpisodeTitle {
-                    Text(title).font(.headline).foregroundColor(.white).lineLimit(1)
+        VStack(spacing: 0) {
+            // 顶行状态：时间 网速 文件名（截断） 电量
+            HStack(spacing: 10) {
+                Text(clockText)
+                Text(speedText)
+                Text(fileNameText)
+                    .lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 12)
+                Text(batteryText)
+                Image(systemName: "battery.75percent")
+                    .foregroundColor(.green)
+            }
+            .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+            .foregroundColor(.white)
+            .shadow(color: .black.opacity(0.55), radius: 3)
+            .padding(.horizontal, 26).padding(.top, 10)
+
+            // 图标行
+            HStack(spacing: 0) {
+                HStack(spacing: 22) {
+                    ctrlIcon("xmark") { onClose() }
+                    ctrlIcon("airplayvideo") { showCast = true }
+                    ctrlIcon("arrow.triangle.2.circlepath") { toggleOrientation() }
+                    ctrlIcon("pip.enter") {
+                        coordinator.playerLayer?.isPipActive = true
+                        scheduleHide()
+                    }
                 }
                 Spacer()
-                HStack(spacing: 10) {
-                    Text(clockText)
-                    Label(speedText, systemImage: "arrow.down.circle")
-                    Label(batteryText, systemImage: "battery.75")
-                }
-                .font(.caption.monospacedDigit()).foregroundColor(.white.opacity(0.9))
-                if all.count > 1 {
-                    Button("换线路 \(index + 1)/\(all.count)") { showLines = true }
-                        .font(.subheadline.weight(.medium)).foregroundColor(.white)
-                        .padding(.horizontal, 14).padding(.vertical, 8)
-                        .background(.ultraThinMaterial, in: Capsule())
-                }
-            }
-            .padding(.horizontal).padding(.top, 8)
-            Spacer()
-            HStack(spacing: 34) {
-                Button { seekBy(-PlayerSettings.seekStep) } label: {
-                    Image(systemName: "gobackward.15").font(.system(size: 30))
-                }
-                Button { togglePlay() } label: {
-                    Image(systemName: isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                        .font(.system(size: 58))
-                }
-                Button { seekBy(PlayerSettings.seekStep) } label: {
-                    Image(systemName: "goforward.15").font(.system(size: 30))
-                }
-            }
-            .foregroundColor(.white)
-            .shadow(color: .black.opacity(0.6), radius: 6)
-            Spacer()
-            VStack(spacing: 8) {
-                if !item.isLive {
-                    HStack(spacing: 10) {
-                        Text(Self.fmt(scrubbing ? scrubValue : current))
-                        Slider(value: Binding(
-                            get: { scrubbing ? scrubValue : current },
-                            set: { scrubValue = $0 }),
-                               in: 0...max(total, 1)) { editing in
-                            scrubbing = editing
-                            if !editing {
-                                coordinator.seek(time: scrubValue)
-                                current = scrubValue
-                                scheduleHide()
-                            }
-                        }
-                        .tint(.white)
-                        Text(Self.fmt(total))
+                HStack(spacing: 22) {
+                    ctrlIcon("rectangle.on.rectangle") {
+                        if item.episodes.count > 1 { showEpisodes = true }
+                        else { showLines = true }
                     }
-                    .font(.caption.monospacedDigit()).foregroundColor(.white)
-                }
-                HStack(spacing: 14) {
-                    if item.episodes.count > 1 {
-                        Button { showEpisodes = true } label: {
-                            Label("选集", systemImage: "list.bullet")
+                    // 弹幕：圆圈「弹」字（截图同款）
+                    Button {
+                        UserDefaults.standard.set(!DanmakuSettings.enabled, forKey: "dm_enabled")
+                        if DanmakuSettings.enabled, danmaku.isEmpty {
+                            reloadDanmaku(episode: episodeName.isEmpty
+                                          ? item.episodeName : episodeName)
                         }
+                        scheduleHide()
+                    } label: {
+                        Text("弹")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(DanmakuSettings.enabled ? .white : .white.opacity(0.45))
+                            .frame(width: 23, height: 23)
+                            .overlay(Circle().stroke(
+                                DanmakuSettings.enabled ? Color.white : Color.white.opacity(0.45),
+                                lineWidth: 1.4))
+                            .frame(width: 40, height: 40)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                     Menu {
                         ForEach([Float(0.75), 1.0, 1.25, 1.5, 2.0], id: \.self) { r in
                             Button {
@@ -351,22 +371,95 @@ struct PlayerScreen: View {
                             }
                         }
                     } label: {
-                        Label("\(Self.rateText(rate))x", systemImage: "gauge.with.dots.needle.50percent")
+                        Image(systemName: "gauge.with.dots.needle.50percent")
+                            .font(.system(size: 20, weight: .medium))
+                            .foregroundColor(.white)
+                            .frame(width: 40, height: 40)
+                            .contentShape(Rectangle())
                     }
-                    Button {
-                        UserDefaults.standard.set(!DanmakuSettings.enabled, forKey: "dm_enabled")
-                        if DanmakuSettings.enabled, danmaku.isEmpty {
-                            reloadDanmaku(episode: episodeName.isEmpty
-                                              ? item.episodeName : episodeName)
+                    ctrlIcon("lock.open") {
+                        locked = true
+                        showControls = false
+                    }
+                }
+            }
+            .padding(.horizontal, 22).padding(.top, 2)
+            .shadow(color: .black.opacity(0.55), radius: 3)
+
+            Spacer()
+
+            // 进度条上方：左影视 Logo 图，右信息 i
+            HStack(alignment: .bottom) {
+                if !item.logo.isEmpty {
+                    RemoteImage(urlString: item.logo, placeholderIcon: false,
+                                contentMode: .fit)
+                        .frame(width: 92, height: 38, alignment: .leading)
+                } else if !item.vodName.isEmpty {
+                    Text(item.vodName)
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                        .shadow(color: .black.opacity(0.6), radius: 3)
+                }
+                Spacer()
+                Button { showInfo = true; scheduleHide() } label: {
+                    Image(systemName: "info.circle")
+                        .font(.system(size: 19, weight: .medium))
+                        .foregroundColor(.white)
+                        .frame(width: 36, height: 36)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 26)
+
+            // 进度条：当前时间 + 细条 + 总时长
+            if !item.isLive {
+                HStack(spacing: 12) {
+                    Text(Self.fmt(scrubbing ? scrubValue : current))
+                        .frame(width: 52, alignment: .leading)
+                    Slider(value: Binding(
+                        get: { scrubbing ? scrubValue : current },
+                        set: { scrubValue = $0 }),
+                           in: 0...max(total, 1)) { editing in
+                        scrubbing = editing
+                        if !editing {
+                            coordinator.seek(time: scrubValue)
+                            current = scrubValue
+                            scheduleHide()
                         }
-                        scheduleHide()
-                    } label: {
-                        Label("弹幕", systemImage: DanmakuSettings.enabled
-                              ? "captions.bubble.fill" : "captions.bubble")
                     }
-                    Button { showSubtitle = true } label: {
-                        Label("字幕", systemImage: "captions.bubble")
-                    }
+                    .tint(.white)
+                    .controlSize(.mini)
+                    Text(Self.fmt(total))
+                        .frame(width: 52, alignment: .trailing)
+                }
+                .font(.system(size: 12).monospacedDigit())
+                .foregroundColor(.white)
+                .padding(.horizontal, 26).padding(.top, 2)
+            }
+
+            // 底行：左暂停，右 原画/播放器/字幕/音轨
+            HStack(spacing: 0) {
+                Button { togglePlay() } label: {
+                    Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: 21, weight: .semibold))
+                        .foregroundColor(.white)
+                        .frame(width: 40, height: 40)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                Spacer()
+                HStack(spacing: 30) {
+                    // 原画 = 线路/画质选择（当前线路打勾）
+                    Menu {
+                        ForEach(Array(all.enumerated()), id: \.offset) { i, cand in
+                            Button { switchTo(i) } label: {
+                                if i == index { Label(cand.label, systemImage: "checkmark") }
+                                else { Text(cand.label) }
+                            }
+                        }
+                    } label: { ctrlText("原画") }
                     Menu {
                         Button {
                             kernel = "ks"; resetForSwitch(status: "切换到 KSPlayer 内核…")
@@ -384,31 +477,118 @@ struct PlayerScreen: View {
                         Button { showSkipSetting = true } label: {
                             Label("片头片尾设置", systemImage: "forward.end")
                         }
-                    } label: {
-                        Label("播放器", systemImage: "play.rectangle")
-                    }
-                    Spacer()
-                    Button {
-                        coordinator.playerLayer?.isPipActive = true
-                        scheduleHide()
-                    } label: {
-                        Label("画中画", systemImage: "pip.enter")
-                    }
-                    Button { showCast = true } label: {
-                        Label("投屏", systemImage: "airplayvideo")
-                    }
-                    Button { toggleOrientation() } label: {
-                        Label("旋转", systemImage: "arrow.up.left.and.arrow.down.right")
-                    }
+                    } label: { ctrlText("播放器") }
+                    Button { showSubtitle = true } label: { ctrlText("字幕") }
+                        .buttonStyle(.plain)
+                    Button { loadAudioTracks(); showAudio = true } label: { ctrlText("音轨") }
+                        .buttonStyle(.plain)
                 }
-                .font(.subheadline.weight(.medium)).foregroundColor(.white)
             }
-            .padding(.horizontal, 18).padding(.bottom, 14).padding(.top, 10)
-            .background(LinearGradient(colors: [.clear, .black.opacity(0.72)],
-                                       startPoint: .top, endPoint: .bottom))
+            .padding(.horizontal, 22).padding(.bottom, 12)
+            .shadow(color: .black.opacity(0.55), radius: 3)
+        }
+        .background(
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.black.opacity(0.42), .clear],
+                               startPoint: .top, endPoint: .bottom)
+                    .frame(height: 96)
+                Spacer()
+                LinearGradient(colors: [.clear, .black.opacity(0.42)],
+                               startPoint: .top, endPoint: .bottom)
+                    .frame(height: 132)
+            }
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+        )
+    }
+
+    private func ctrlIcon(_ name: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: name)
+                .font(.system(size: 20, weight: .medium))
+                .foregroundColor(.white)
+                .frame(width: 40, height: 40)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func ctrlText(_ s: String) -> some View {
+        Text(s)
+            .font(.system(size: 15, weight: .medium))
+            .foregroundColor(.white)
+            .frame(height: 40)
+            .contentShape(Rectangle())
+    }
+
+    /// 顶行文件名：优先当前线路地址的文件名，取不到用片名+集名
+    private var fileNameText: String {
+        if let raw = all[safe: index]?.url,
+           let u = URL(string: raw), !u.lastPathComponent.isEmpty,
+           u.lastPathComponent.contains(".") {
+            return u.lastPathComponent.removingPercentEncoding ?? u.lastPathComponent
+        }
+        return title
+    }
+
+    private var infoSheet: some View {
+        NavigationStack {
+            List {
+                LabeledContent("片名", value: title)
+                LabeledContent("线路", value: all[safe: index]?.label ?? "-")
+                LabeledContent("内核", value: kernel == "ks" ? "KSPlayer" : "系统内核")
+                LabeledContent("网速", value: speedText)
+                LabeledContent("时长", value: Self.fmt(total))
+                LabeledContent("地址", value: all[safe: index]?.url ?? "-")
+            }
+            .navigationTitle("播放信息").navigationBarTitleDisplayMode(.inline)
+        }
+        .presentationDetents([.medium])
+    }
+
+    /// 音轨：KSPlayer tracks(mediaType:.audio) 真列表，点选 select(track:)
+    private func loadAudioTracks() {
+        let tracks = coordinator.playerLayer?.player.tracks(mediaType: .audio) ?? []
+        audioNames = tracks.enumerated().map { i, tr in
+            let name = tr.name.isEmpty ? "音轨 \(i + 1)" : tr.name
+            return tr.language.isEmpty ? name : "\(name) · \(tr.language)"
         }
     }
 
+    private var audioSheet: some View {
+        NavigationStack {
+            Group {
+                if audioNames.isEmpty {
+                    Text("当前片源只有默认音轨")
+                        .foregroundColor(.gray)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    List(Array(audioNames.enumerated()), id: \.offset) { i, name in
+                        Button {
+                            let tracks = coordinator.playerLayer?.player
+                                .tracks(mediaType: .audio) ?? []
+                            if tracks.indices.contains(i) {
+                                coordinator.playerLayer?.player.select(track: tracks[i])
+                                audioSelected = i
+                            }
+                            showAudio = false
+                            scheduleHide()
+                        } label: {
+                            HStack {
+                                Text(name).foregroundColor(.primary)
+                                Spacer()
+                                if i == audioSelected {
+                                    Image(systemName: "checkmark").foregroundColor(.miraBlue)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("音轨").navigationBarTitleDisplayMode(.inline)
+        }
+        .presentationDetents([.medium])
+    }
     private var episodeSheet: some View {
         NavigationStack {
             ScrollView {
@@ -776,7 +956,8 @@ struct PlayerScreen: View {
 
     @ViewBuilder
     private var logoOverlay: some View {
-        if PlayerSettings.logoPosition != "hidden", !item.vodName.isEmpty, showControls {
+        // 3.6.0 起 Logo 图固定在进度条左上（controls 内），旧浮层关闭防重复
+        if false, PlayerSettings.logoPosition != "hidden", !item.vodName.isEmpty, showControls {
             VStack {
                 Spacer()
                 HStack {
@@ -795,11 +976,9 @@ struct PlayerScreen: View {
     }
 
     private func applyOrientationSetting() {
-        switch PlayerSettings.orientation {
-        case "portrait": setOrientation(.portrait)
-        case "landscape": setOrientation(.landscapeRight)
-        default: setOrientation(item.isLive ? .landscapeRight : .landscapeRight)
-        }
+        // 点击播放直接横屏全屏（孟伟定，MiraPlay 同款），
+        // 不再等用户手动旋转；退出播放回竖屏（onDisappear）。
+        setOrientation(.landscapeRight)
     }
 
     private func updateNowPlaying() {
@@ -1748,6 +1927,7 @@ struct DetailView: View {
                 it.fallbackSites = store.supportedSites.filter { !$0.isSpider }
                 it.stills = meta.episodeStills
                 it.poster = displayPic
+                it.logo = meta.logo
                 resolving = false
                 playing = it
             } catch {
@@ -1786,6 +1966,7 @@ struct DetailView: View {
         it.fallbackSites = store.supportedSites.filter { !$0.isSpider }
         it.stills = meta.episodeStills
         it.poster = displayPic
+        it.logo = meta.logo
         return it
     }
 }

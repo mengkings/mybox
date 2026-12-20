@@ -200,6 +200,8 @@ struct SearchView: View {
     @State private var selectedSiteKey: String? = nil
     @State private var showSiteFilter = false
     @FocusState private var fieldFocused: Bool
+    /// 结果网格滚动位置（进详情返回后保持原摆放，不跳回顶部）
+    @State private var gridScrollID: String? = nil
 
     init(initialKeyword: String = "") {
         _keyword = State(initialValue: initialKeyword)
@@ -261,13 +263,15 @@ struct SearchView: View {
             .sheet(isPresented: $showSiteFilter) {
                 SearchSiteFilterView()
             }
-            .onDisappear { searchGeneration += 1 }
+            // 不在 onDisappear 作废搜索：点影片进详情时本页也会消失，
+            // 作废会让返回后结果/进度对不上；换词重搜靠代次防串结果。
             .onAppear {
                 if !keyword.trimmingCharacters(in: .whitespaces).isEmpty, !searched {
                     Task { await search() }
-                } else {
+                } else if !searched {
                     fieldFocused = true
                 }
+                // 已搜过（从详情返回）：保持结果/滚动/选中站原样，键盘不弹
             }
         }
     }
@@ -291,7 +295,10 @@ struct SearchView: View {
                     .autocapitalization(.none)
                     .submitLabel(.search)
                     .focused($fieldFocused)
-                    .onSubmit { Task { await search() } }
+                    .onSubmit {
+                        fieldFocused = false
+                        Task { await search() }
+                    }
                 if !keyword.isEmpty {
                     Button {
                         keyword = ""
@@ -416,6 +423,7 @@ struct SearchView: View {
             }
             .padding(8)
         }
+        .scrollDismissesKeyboard(.immediately)
         .frame(width: 110)
     }
 
@@ -453,10 +461,14 @@ struct SearchView: View {
                             }
                     }
                     .buttonStyle(.plain)
+                    .id(pair.0.key + "|" + pair.1.vodId)
                 }
             }
             .padding(12)
+            .scrollTargetLayout()
         }
+        .scrollPosition(id: $gridScrollID, anchor: .top)
+        .scrollDismissesKeyboard(.immediately)
         .frame(maxWidth: .infinity)
     }
 
@@ -497,6 +509,9 @@ struct SearchView: View {
     private func search() async {
         let kw = keyword.trimmingCharacters(in: .whitespaces)
         guard !kw.isEmpty else { return }
+        // 搜索开始键盘自动收缩（MiraPlay 同款），结果区完整露出
+        fieldFocused = false
+        gridScrollID = nil
         searchGeneration += 1
         let generation = searchGeneration
         searching = true

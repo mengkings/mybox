@@ -7,7 +7,7 @@ import Combine
 /// 分类胶囊行与更多推荐网格浅色版。
 struct HomeView: View {
     @EnvironmentObject var store: Store
-    /// 保留参数（纸飞机已改推送，不再跳直播）
+    /// 直播入口（底栏改三键后挪到首页顶部 tv 图标）
     var onLive: () -> Void = {}
     @State private var categories: [VodCategory] = []
     @State private var selectedType: String? = nil
@@ -186,6 +186,18 @@ struct HomeView: View {
             Spacer()
 
             HStack(spacing: 0) {
+                Button {
+                    onLive()
+                } label: {
+                    Image(systemName: "tv")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(.black)
+                        .frame(width: 42, height: 38)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("直播")
+                Rectangle().fill(Color.black.opacity(0.1))
+                    .frame(width: 0.5, height: 20)
                 Button {
                     showPush = true
                 } label: {
