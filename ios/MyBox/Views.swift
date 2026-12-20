@@ -776,6 +776,7 @@ struct DetailView: View {
     @State private var resolving = false
     @State private var resolveError: String?
     @State private var showSearch = false
+    @State private var castPeople: [CastPerson] = []
 
     var body: some View {
         ZStack {
@@ -825,6 +826,10 @@ struct DetailView: View {
                 vod = try await API.detail(site: site, vodId: vodId)
                 if let vod {
                     store.addHistory(vod.saved(site: site))
+                    // 演职人员照片：按片名查豆瓣，匹配姓名显示头像
+                    Task {
+                        castPeople = await CastPhotos.fetch(title: vod.vodName, year: vod.vodYear)
+                    }
                     if autoplay {
                         await playFirst(vod)
                     }
@@ -1009,7 +1014,8 @@ struct DetailView: View {
     }
 
     /// 演职人员横滑：vodActor 按 ,/、/空格拆名，导演置首；
-    /// 头像用首字圆圈占位，不假造照片。
+    /// 头像按姓名匹配豆瓣照片，查不到保留首字圆圈。
+    /// 源站没给演职名单时，用豆瓣名单兜底显示。
     @ViewBuilder
     private func castRow(_ vod: Vod) -> some View {
         let actors = vod.vodActor
@@ -1020,17 +1026,31 @@ struct DetailView: View {
             .components(separatedBy: CharacterSet(charactersIn: ",，、/ "))
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
-        if !actors.isEmpty || !directors.isEmpty {
+        let avatarByName = Dictionary(
+            castPeople.filter { !$0.avatar.isEmpty }
+                .map { (CastPhotos.norm($0.name), $0.avatar) },
+            uniquingKeysWith: { first, _ in first })
+        let useDoubanList = actors.isEmpty && directors.isEmpty && !castPeople.isEmpty
+        if !actors.isEmpty || !directors.isEmpty || useDoubanList {
             VStack(alignment: .leading, spacing: 12) {
                 Text("演职人员").font(.title3.bold()).foregroundColor(.white)
                     .padding(.horizontal, 20)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(alignment: .top, spacing: 16) {
-                        ForEach(Array(directors.prefix(3).enumerated()), id: \.offset) { _, name in
-                            castCell(name: name, role: "导演")
-                        }
-                        ForEach(Array(actors.prefix(20).enumerated()), id: \.offset) { _, name in
-                            castCell(name: name, role: "演员")
+                        if useDoubanList {
+                            ForEach(Array(castPeople.prefix(23))) { person in
+                                castCell(name: person.name, role: person.role,
+                                         avatar: person.avatar)
+                            }
+                        } else {
+                            ForEach(Array(directors.prefix(3).enumerated()), id: \.offset) { _, name in
+                                castCell(name: name, role: "导演",
+                                         avatar: avatarByName[CastPhotos.norm(name)] ?? "")
+                            }
+                            ForEach(Array(actors.prefix(20).enumerated()), id: \.offset) { _, name in
+                                castCell(name: name, role: "演员",
+                                         avatar: avatarByName[CastPhotos.norm(name)] ?? "")
+                            }
                         }
                     }
                     .padding(.horizontal, 20)
@@ -1041,12 +1061,18 @@ struct DetailView: View {
         }
     }
 
-    private func castCell(name: String, role: String) -> some View {
+    private func castCell(name: String, role: String, avatar: String = "") -> some View {
         VStack(spacing: 6) {
             ZStack {
                 Circle().fill(Color.white.opacity(0.18))
-                Text(String(name.prefix(1)))
-                    .font(.headline).foregroundColor(.white)
+                if avatar.isEmpty {
+                    Text(String(name.prefix(1)))
+                        .font(.headline).foregroundColor(.white)
+                } else {
+                    RemoteImage(urlString: avatar, placeholderIcon: false)
+                        .frame(width: 56, height: 56)
+                        .clipShape(Circle())
+                }
             }
             .frame(width: 56, height: 56)
             Text(name)
