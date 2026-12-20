@@ -1007,6 +1007,7 @@ struct DetailView: View {
     @State private var scrapeOn = MetaMatch.scrapeEnabled
     @State private var posterFallback = ""
 @State private var castPeople: [CastPerson] = []
+    @State private var castLoading = false
     @State private var meta = DetailMeta()
     @State private var detailBackdrop = ""
     /// 跨站兜底时详情实际来自的站（播放 token 归它管）
@@ -1144,10 +1145,14 @@ struct DetailView: View {
             posterFallback = await PosterArtwork.fetch(title: title, year: year) ?? ""
         }
         guard scrapeOn else { return }
+        castLoading = true
+        defer { castLoading = false }
         if let saved = MetaMatch.saved(siteKey: effectiveSite.key, vodId: vod.vodId) {
             let applied = await MetaMatch.apply(saved)
             meta = applied.meta
-            castPeople = applied.cast
+            castPeople = applied.cast.isEmpty
+                ? await CastPhotos.fetch(title: saved.title, year: saved.year)
+                : applied.cast
             detailBackdrop = meta.backdrop
             if detailBackdrop.isEmpty {
                 detailBackdrop = await HeroArtwork.fetch(
@@ -1170,9 +1175,13 @@ struct DetailView: View {
         MetaMatch.save(candidate, siteKey: effectiveSite.key, vodId: vod.vodId)
         scrapeOn = true
         MetaMatch.setScrape(true)
+        castLoading = true
         let applied = await MetaMatch.apply(candidate)
         meta = applied.meta
-        castPeople = applied.cast
+        castPeople = applied.cast.isEmpty
+            ? await CastPhotos.fetch(title: candidate.title, year: candidate.year)
+            : applied.cast
+        castLoading = false
         detailBackdrop = meta.backdrop
         if detailBackdrop.isEmpty {
             detailBackdrop = await HeroArtwork.fetch(
@@ -1579,88 +1588,105 @@ struct DetailView: View {
         .frame(width: 56)
     }
 
-    /// 演职人员横滑：vodActor 按 ,/、/空格拆名，导演置首；
-    /// 头像按姓名匹配 TMDB/豆瓣照片，查不到保留首字圆圈。
-    /// 源站没给演职名单时，用 TMDB/豆瓣名单兜底显示。
+    /// 演职人员横滑（MiraPlay 同款布局）：方形圆角大头像 88×88、
+    /// 间距 12、左右边距 16，姓名 12pt + 角色名 11pt 小字。
+    /// 数据三路兜底合并：刮削名单（豆瓣/TMDB，带头像角色名）为主，
+    /// 源站 vod_actor/vod_director 独有的人补在后面；加载中先出
+    /// 占位骨架，全部匹配不到也显示区块+手动匹配入口，不整块消失。
     @ViewBuilder
     private func castRow(_ vod: Vod) -> some View {
-        let actors = vod.vodActor
-            .components(separatedBy: CharacterSet(charactersIn: ",，、/ "))
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-        let directors = vod.vodDirector
-            .components(separatedBy: CharacterSet(charactersIn: ",，、/ "))
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-        let avatarByName = Dictionary(
-            castPeople.filter { !$0.avatar.isEmpty }
-                .map { (CastPhotos.norm($0.name), $0.avatar) },
-            uniquingKeysWith: { first, _ in first })
-        let characterByName = Dictionary(
-            castPeople.filter { !$0.character.isEmpty }
-                .map { (CastPhotos.norm($0.name), $0.character) },
-            uniquingKeysWith: { first, _ in first })
-        let useDoubanList = actors.isEmpty && directors.isEmpty && !castPeople.isEmpty
-        if !actors.isEmpty || !directors.isEmpty || useDoubanList {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("演职人员").font(.system(size: 17, weight: .semibold)).foregroundColor(.white)
-                    .padding(.horizontal, 20)
+        let splitNames: (String) -> [String] = { raw in
+            raw.components(separatedBy: CharacterSet(charactersIn: ",，、/"))
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty && $0.count <= 20 }
+        }
+        var people = castPeople
+        var seen = Set(people.map { CastPhotos.norm($0.name) })
+        for name in splitNames(vod.vodDirector) where seen.insert(CastPhotos.norm(name)).inserted {
+            people.append(CastPerson(name: name, role: "导演", avatar: ""))
+        }
+        for name in splitNames(vod.vodActor) where seen.insert(CastPhotos.norm(name)).inserted {
+            people.append(CastPerson(name: name, role: "演员", avatar: ""))
+        }
+        VStack(alignment: .leading, spacing: 12) {
+            Text("演职人员").font(.system(size: 17, weight: .semibold)).foregroundColor(.white)
+                .padding(.horizontal, 16)
+            if !people.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 16) {
-                        if useDoubanList {
-                            ForEach(Array(castPeople.prefix(23))) { person in
-                                castCell(name: person.name, role: person.role,
-                                         avatar: person.avatar,
-                                         character: person.character)
-                            }
-                        } else {
-                            ForEach(Array(directors.prefix(3).enumerated()), id: \.offset) { _, name in
-                                castCell(name: name, role: "导演",
-                                         avatar: avatarByName[CastPhotos.norm(name)] ?? "",
-                                         character: characterByName[CastPhotos.norm(name)] ?? "")
-                            }
-                            ForEach(Array(actors.prefix(20).enumerated()), id: \.offset) { _, name in
-                                castCell(name: name, role: "演员",
-                                         avatar: avatarByName[CastPhotos.norm(name)] ?? "",
-                                         character: characterByName[CastPhotos.norm(name)] ?? "")
-                            }
+                    HStack(alignment: .top, spacing: 12) {
+                        ForEach(Array(people.prefix(30))) { person in
+                            castCell(name: person.name, role: person.role,
+                                     avatar: person.avatar,
+                                     character: person.character)
                         }
                     }
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, 16)
                 }
                 .frame(maxWidth: .infinity)
+            } else if castLoading {
+                // 加载占位：与真卡同尺寸的骨架，不闪跳
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 12) {
+                        ForEach(0..<5, id: \.self) { _ in
+                            VStack(alignment: .leading, spacing: 6) {
+                                RoundedRectangle(cornerRadius: 14)
+                                    .fill(Color.white.opacity(0.14))
+                                    .frame(width: 88, height: 88)
+                                RoundedRectangle(cornerRadius: 4)
+                                    .fill(Color.white.opacity(0.14))
+                                    .frame(width: 52, height: 12)
+                                RoundedRectangle(cornerRadius: 4)
+                                    .fill(Color.white.opacity(0.10))
+                                    .frame(width: 38, height: 11)
+                            }
+                            .frame(width: 88)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                }
+                .frame(maxWidth: .infinity)
+            } else {
+                HStack(spacing: 12) {
+                    Text(scrapeOn ? "暂未匹配到演职人员" : "元信息刮削已关，源站未提供演职名单")
+                        .font(.system(size: 13)).foregroundColor(.white.opacity(0.65))
+                    Button("手动匹配") { showMetaMatch = true }
+                        .font(.system(size: 13, weight: .semibold)).foregroundColor(.black)
+                        .padding(.horizontal, 16).padding(.vertical, 7)
+                        .background(Color.white, in: Capsule())
+                }
+                .padding(.horizontal, 16)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func castCell(name: String, role: String, avatar: String = "",
                           character: String = "") -> some View {
         VStack(alignment: .leading, spacing: 6) {
             ZStack {
-                RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.18))
+                RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.18))
                 if avatar.isEmpty {
                     Text(String(name.prefix(1)))
-                        .font(.title3.bold()).foregroundColor(.white)
+                        .font(.system(size: 30, weight: .semibold)).foregroundColor(.white)
                 } else {
                     RemoteImage(urlString: avatar, placeholderIcon: false)
-                        .frame(width: 84, height: 84)
+                        .frame(width: 88, height: 88)
                         .clipped()
                 }
             }
-            .frame(width: 84, height: 84)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .frame(width: 88, height: 88)
+            .clipShape(RoundedRectangle(cornerRadius: 14))
             Text(name)
                 .font(.system(size: 12, weight: .medium)).foregroundColor(.white)
                 .lineLimit(1)
-                .frame(width: 84, alignment: .leading)
+                .frame(width: 88, alignment: .leading)
             // 角色名优先（饰演谁），无数据回落导演/演员
             Text(character.isEmpty ? role : character)
                 .font(.system(size: 11)).foregroundColor(.white.opacity(0.6))
                 .lineLimit(1)
-                .frame(width: 84, alignment: .leading)
+                .frame(width: 88, alignment: .leading)
         }
-        .frame(width: 84)
+        .frame(width: 88)
     }
 
     // MARK: - 播放

@@ -47,6 +47,15 @@ enum TMDBClient {
     }
 
     static func cast(title: String, year: String) async -> [CastPerson] {
+        // 清洗变体逐个试：源站名带后缀时原名匹配不到，核心名能匹配
+        for variant in CastPhotos.cleanTitleVariants(title) {
+            let people = await castOnce(title: variant, year: year)
+            if !people.isEmpty { return people }
+        }
+        return []
+    }
+
+    private static func castOnce(title: String, year: String) async -> [CastPerson] {
         guard let match = await search(title: title, year: year),
               let credits = await get(path: "/3/\(match.mediaType)/\(match.id)/credits")
         else { return [] }
@@ -205,6 +214,66 @@ enum CastPhotos {
             .trimmingCharacters(in: .whitespaces)
     }
 
+    /// 片名清洗变体：源站名常带年份/季数/画质/括号后缀，
+    /// 直接拿去搜 TMDB/豆瓣会匹配不到（演职不显示的主因之一）。
+    /// 依次生成：原名、去括号段、去季/集后缀、去年份画质词、纯中文核心名。
+    static func cleanTitleVariants(_ raw: String) -> [String] {
+        var out: [String] = []
+        func add(_ v: String) {
+            let t = v.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines
+                .union(CharacterSet(charactersIn: "·-—_：:，,。.")))
+            if t.count >= 2, !out.contains(t) { out.append(t) }
+        }
+        let original = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        add(original)
+        var t = original
+        // 去掉 [..] 【..】 (..) （..） 段
+        t = t.replacingOccurrences(of: "[\\[【(（][^\\]】)）]*[\\]】)）]",
+                                   with: " ", options: .regularExpression)
+        add(t)
+        // 去季/集/全集/完结后缀
+        t = t.replacingOccurrences(
+            of: "(第[0-9一二三四五六七八九十]+[季部]|Season\\s*\\d+|S\\d{1,2}([Ee]\\d{1,3})?|全\\d+集|更新至.*|完结|全集).*$",
+            with: "", options: [.regularExpression, .caseInsensitive])
+        add(t)
+        // 去年份与画质/来源词
+        t = t.replacingOccurrences(
+            of: "\\b(19|20)\\d{2}\\b|4K|1080[Pp]?|720[Pp]?|2160[Pp]?|HDR|杜比|蓝光|原盘|高清|超清|国语|中字|双字|WEB-?DL|BluRay|REMUX",
+            with: " ", options: [.regularExpression, .caseInsensitive])
+        add(t)
+        // 纯中文核心名（去掉英文/数字/标点后剩下的中文串）
+        let han = String(t.unicodeScalars.filter {
+            (0x4E00...0x9FFF).contains(Int($0.value))
+        }.map(Character.init))
+        add(han)
+        // 首段（分隔符前）
+        if let first = t.components(separatedBy: CharacterSet(charactersIn: "·-—_：:|/")).first {
+            add(first)
+        }
+        return out
+    }
+
+    /// 合并两路演职：primary 顺序为准（豆瓣中文名+角色名更准），
+    /// secondary 按姓名补头像/角色名，独有的人追加在后。
+    static func mergeCast(primary: [CastPerson], secondary: [CastPerson]) -> [CastPerson] {
+        var out = primary
+        var indexByKey: [String: Int] = [:]
+        for (i, person) in out.enumerated() {
+            indexByKey[norm(person.name) + "|" + person.role] = i
+        }
+        for person in secondary {
+            let key = norm(person.name) + "|" + person.role
+            if let i = indexByKey[key] {
+                if out[i].avatar.isEmpty { out[i].avatar = person.avatar }
+                if out[i].character.isEmpty { out[i].character = person.character }
+            } else {
+                indexByKey[key] = out.count
+                out.append(person)
+            }
+        }
+        return out
+    }
+
     static func clearCache() {
         lock.lock(); cache.removeAll(); lock.unlock()
     }
@@ -214,20 +283,19 @@ enum CastPhotos {
         lock.lock()
         if let hit = cache[key] { lock.unlock(); return hit }
         lock.unlock()
-        let result: [CastPerson]
-        if TMDBSettings.hasKey {
-            let tmdb = await TMDBClient.cast(title: title, year: year)
-            // TMDB 中文名与源站名单不一定逐字一致，豆瓣作姓名匹配补齐；
-            // 同名同角色时 TMDB 排在前面，头像优先用 TMDB。
-            let douban = await fetchRemote(title: title, year: year)
-            var seen = Set<String>()
-            result = (tmdb + douban).filter {
-                seen.insert(norm($0.name) + "|" + $0.role).inserted
-            }
-        } else {
-            result = await fetchRemote(title: title, year: year)
+        // 三路兜底里的两路刮削并行跑：豆瓣（中文名/角色名精确）为主，
+        // TMDB credits 补头像与独有人员；任一路空了另一路顶上。
+        async let doubanTask = fetchRemote(title: title, year: year)
+        async let tmdbTask: [CastPerson] = TMDBSettings.hasKey
+            ? TMDBClient.cast(title: title, year: year) : []
+        let douban = await doubanTask
+        let tmdb = await tmdbTask
+        let result = mergeCast(primary: douban, secondary: tmdb)
+        // 空结果不缓存：网络抖动/匹配失败后下次进详情还能重试，
+        // 旧版把空结果缓存住，整个会话演职永远不显示。
+        if !result.isEmpty {
+            lock.lock(); cache[key] = result; lock.unlock()
         }
-        lock.lock(); cache[key] = result; lock.unlock()
         return result
     }
 
@@ -245,32 +313,66 @@ enum CastPhotos {
     }
 
     private static func fetchRemote(title: String, year: String) async -> [CastPerson] {
-        let cleanTitle = title.trimmingCharacters(in: .whitespaces)
-        guard !cleanTitle.isEmpty,
-              let q = cleanTitle.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+        // 按清洗变体逐个搜，任一变体命中带演职的条目即用
+        for variant in cleanTitleVariants(title) {
+            let people = await fetchRemoteOnce(query: variant, year: year)
+            if !people.isEmpty { return people }
+        }
+        return []
+    }
+
+    private static func fetchRemoteOnce(query: String, year: String) async -> [CastPerson] {
+        guard let q = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
               let search = await get("https://m.douban.com/rexxar/api/v2/search/subjects?q=\(q)&type=movie"),
               let subjects = search["subjects"] as? [String: Any],
               let items = subjects["items"] as? [[String: Any]]
         else { return [] }
-        // 候选条目：id 为数字；优先片名完全一致，其次年份一致，再取第一条
         let targets: [[String: Any]] = items.compactMap { $0["target"] as? [String: Any] }
             .filter { (($0["id"] as? String) ?? "").allSatisfy(\.isNumber) && !(($0["id"] as? String) ?? "").isEmpty }
-        guard !targets.isEmpty else { return [] }
-        let picked = targets.first { norm(($0["title"] as? String) ?? "") == norm(cleanTitle) && yearMatch($0, year) }
-            ?? targets.first { norm(($0["title"] as? String) ?? "") == norm(cleanTitle) }
-            ?? targets.first { yearMatch($0, year) }
-            ?? targets[0]
-        guard let id = picked["id"] as? String,
-              let celeb = await get("https://m.douban.com/rexxar/api/v2/movie/\(id)/celebrities")
-        else { return [] }
+        // 打分选条目：片名完全一致+年份 > 完全一致 > 包含+年份 > 包含；
+        // 完全不相干的不选（旧版兜底取第一条，会贴错片的演职）。
+        let queryNorm = norm(query)
+        func score(_ t: [String: Any]) -> Int {
+            let name = norm((t["title"] as? String) ?? "")
+            guard !name.isEmpty else { return -1 }
+            var sc = -1
+            if name == queryNorm { sc = 100 }
+            else if name.contains(queryNorm) || queryNorm.contains(name) { sc = 60 }
+            if sc >= 0, yearMatch(t, year) { sc += 40 }
+            return sc
+        }
+        let ranked = targets.map { (score($0), $0) }.filter { $0.0 >= 0 }
+            .sorted { $0.0 > $1.0 }
+        // 依次试前 3 个候选：第一个 celebrities 为空就试下一个
+        for (_, target) in ranked.prefix(3) {
+            guard let id = target["id"] as? String,
+                  let celeb = await get("https://m.douban.com/rexxar/api/v2/movie/\(id)/celebrities")
+            else { continue }
+            let people = parseCelebrities(celeb)
+            if !people.isEmpty { return people }
+        }
+        return []
+    }
+
+    /// 豆瓣 celebrities 解析：头像 normal/large/small 兜底，
+    /// roles 可能是字符串数组，也可能是带 name 的字典数组。
+    static func parseCelebrities(_ celeb: [String: Any]) -> [CastPerson] {
         var out: [CastPerson] = []
         for (field, role) in [("directors", "导演"), ("actors", "演员")] {
             for person in (celeb[field] as? [[String: Any]]) ?? [] {
                 guard let name = person["name"] as? String, !name.isEmpty else { continue }
-                let avatar = ((person["avatar"] as? [String: Any])?["normal"] as? String) ?? ""
-                let roles = (person["roles"] as? [String]) ?? []
+                let avatarObj = person["avatar"] as? [String: Any]
+                let avatar = (avatarObj?["normal"] as? String)
+                    ?? (avatarObj?["large"] as? String)
+                    ?? (avatarObj?["small"] as? String) ?? ""
+                var character = ""
+                if let roles = person["roles"] as? [String] {
+                    character = roles.first ?? ""
+                } else if let roles = person["roles"] as? [[String: Any]] {
+                    character = (roles.first?["name"] as? String) ?? ""
+                }
                 out.append(CastPerson(name: name, role: role, avatar: avatar,
-                                      character: roles.first ?? ""))
+                                      character: character))
             }
         }
         return out
@@ -607,15 +709,7 @@ enum MetaMatch {
         }
         var cast: [CastPerson] = []
         if let celeb = await CastPhotos.get("https://m.douban.com/rexxar/api/v2/movie/\(id)/celebrities") {
-            for (field, role) in [("directors", "导演"), ("actors", "演员")] {
-                for person in (celeb[field] as? [[String: Any]]) ?? [] {
-                    guard let name = person["name"] as? String, !name.isEmpty else { continue }
-                    cast.append(CastPerson(
-                        name: name, role: role,
-                        avatar: ((person["avatar"] as? [String: Any])?["normal"] as? String) ?? "",
-                        character: ((person["roles"] as? [String]) ?? []).first ?? ""))
-                }
-            }
+            cast = CastPhotos.parseCelebrities(celeb)
         }
         return (meta, cast)
     }

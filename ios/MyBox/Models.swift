@@ -142,6 +142,7 @@ struct Vod: Decodable, Identifiable, Hashable {
         case vod_id, vod_name, vod_pic, vod_remarks, vod_year, vod_area
         case type_name, vod_content, vod_actor, vod_director, vod_play_from, vod_play_url
         case vod_score, vod_douban_score, vod_blurb
+        case vod_actors, actor, actors, vod_directors, director, directors
         case pic, img, cover, poster, vod_poster, id, name, title
     }
     init(from decoder: Decoder) throws {
@@ -167,8 +168,19 @@ struct Vod: Decodable, Identifiable, Hashable {
         vodArea = (try? c.decode(String.self, forKey: .vod_area)) ?? ""
         typeName = (try? c.decode(String.self, forKey: .type_name)) ?? ""
         vodContent = (try? c.decode(String.self, forKey: .vod_content)) ?? ""
-        vodActor = (try? c.decode(String.self, forKey: .vod_actor)) ?? ""
-        vodDirector = (try? c.decode(String.self, forKey: .vod_director)) ?? ""
+        // 演职字段各站不一：vod_actor 为主，actor/actors 等兜底；
+        // 值可能是字符串，也可能是字符串数组，统一拼成逗号串
+        func nameList(_ keys: [CodingKeys]) -> String {
+            for key in keys {
+                if let v = try? c.decode(String.self, forKey: key), !v.isEmpty { return v }
+                if let v = try? c.decode([String].self, forKey: key), !v.isEmpty {
+                    return v.joined(separator: ",")
+                }
+            }
+            return ""
+        }
+        vodActor = nameList([.vod_actor, .vod_actors, .actor, .actors])
+        vodDirector = nameList([.vod_director, .vod_directors, .director, .directors])
         vodPlayFrom = (try? c.decode(String.self, forKey: .vod_play_from)) ?? ""
         vodPlayUrl = (try? c.decode(String.self, forKey: .vod_play_url)) ?? ""
         // 评分字段各站类型不一：字符串 "8.5" / 数字 8.5 / 整数 8 都接
