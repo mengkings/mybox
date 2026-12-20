@@ -242,6 +242,24 @@ final class Store: ObservableObject {
         Self.save(history, key: "history")
     }
 
+    func updateHistoryProgress(id: String, lineName: String, episodeName: String,
+                               position: Double, duration: Double) {
+        guard let i = history.firstIndex(where: { $0.id == id }) else { return }
+        history[i].lineName = lineName
+        history[i].episodeName = episodeName
+        history[i].position = position
+        if duration > 0 { history[i].duration = duration }
+        history[i].date = Date()
+        let item = history.remove(at: i)
+        history.insert(item, at: 0)
+        Self.save(history, key: "history")
+    }
+
+    func removeHistory(ids: Set<String>) {
+        history.removeAll { ids.contains($0.id) }
+        Self.save(history, key: "history")
+    }
+
     func clearHistory() {
         history = []
         Self.save(history, key: "history")

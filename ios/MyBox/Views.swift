@@ -97,6 +97,10 @@ struct PlayingItem: Identifiable {
     var isLive: Bool = false
     /// 猫爪站解析返回的播放请求头，合并进 KSPlayer options
     var headers: [String: String] = [:]
+    /// 历史续播/进度回写用
+    var historyId: String = ""
+    var lineName: String = ""
+    var startPosition: Double = 0
     var id: String { title + (candidates.first?.url ?? "") }
     init(title: String, url: String) {
         self.title = title
@@ -144,6 +148,10 @@ struct PlayerScreen: View {
     @State private var episodeName: String = ""
     @State private var episodeCandidates: [(label: String, url: String)]?
     @State private var hideTask: Task<Void, Never>?
+    @EnvironmentObject var store: Store
+    @State private var danmaku: [DanmakuComment] = []
+    @State private var lastSavedAt: Double = -10
+    @State private var didSeekStart = false
 
     private var base: [(label: String, url: String)] { episodeCandidates ?? item.candidates }
     private var all: [(label: String, url: String)] { base + extra }
@@ -160,6 +168,7 @@ struct PlayerScreen: View {
                     .onPlay { cur, tot in
                         if !scrubbing { current = cur }
                         if tot > 0, tot < 1e9 { total = tot }
+                        saveProgress(cur: cur, tot: tot)
                         checkSkipIntroOutro(cur: cur, tot: tot)
                     }
                     .onFinish { _, error in
@@ -171,6 +180,9 @@ struct PlayerScreen: View {
             // 手势层：单击/双击/长按倍速/滑动音量亮度进度（按播放控制设置）
             Color.clear.contentShape(Rectangle())
                 .gesture(playerGesture)
+            if DanmakuSettings.enabled, !item.isLive, !danmaku.isEmpty {
+                DanmakuOverlay(comments: danmaku, current: current)
+            }
             if let hintText, PlayerSettings.gestureHint {
                 Text(hintText)
                     .font(.headline).foregroundColor(.white)
@@ -207,6 +219,10 @@ struct PlayerScreen: View {
             applyOrientationSetting()
             updateNowPlaying()
             scheduleHide()
+            if DanmakuSettings.enabled, !item.isLive, !item.vodName.isEmpty {
+                Task { danmaku = await DanmakuService.fetch(title: item.vodName,
+                                                            episode: item.episodeName) }
+            }
         }
         .onChange(of: scenePhase) { phase in
             if phase == .background, PlayerSettings.autoPiP, isPlaying {
@@ -304,6 +320,17 @@ struct PlayerScreen: View {
                     } label: {
                         Label("\(Self.rateText(rate))x", systemImage: "gauge.with.dots.needle.50percent")
                     }
+                    Button {
+                        UserDefaults.standard.set(!DanmakuSettings.enabled, forKey: "dm_enabled")
+                        if DanmakuSettings.enabled, danmaku.isEmpty, !item.vodName.isEmpty {
+                            Task { danmaku = await DanmakuService.fetch(title: item.vodName,
+                                                                        episode: item.episodeName) }
+                        }
+                        scheduleHide()
+                    } label: {
+                        Label("弹幕", systemImage: DanmakuSettings.enabled
+                              ? "captions.bubble.fill" : "captions.bubble")
+                    }
                     Spacer()
                     Button { toggleOrientation() } label: {
                         Label("全屏", systemImage: "arrow.up.left.and.arrow.down.right")
@@ -370,6 +397,11 @@ struct PlayerScreen: View {
             isBuffering = true
         case .readyToPlay:
             isReady = true
+            if !didSeekStart, item.startPosition > 5 {
+                didSeekStart = true
+                coordinator.seek(time: item.startPosition)
+                current = item.startPosition
+            }
             // 显式 play：不依赖自动播放默认值（此前黑屏根因）
             coordinator.playerLayer?.play()
             coordinator.playbackRate = rate
@@ -390,6 +422,15 @@ struct PlayerScreen: View {
         default:
             break
         }
+    }
+
+    private func saveProgress(cur: Double, tot: Double) {
+        guard !item.historyId.isEmpty, cur > 0, cur - lastSavedAt >= 5 else { return }
+        lastSavedAt = cur
+        store.updateHistoryProgress(id: item.historyId,
+                                    lineName: all[safe: index]?.label ?? item.lineName,
+                                    episodeName: episodeName.isEmpty ? item.episodeName : episodeName,
+                                    position: cur, duration: tot)
     }
 
     private func togglePlay() {
@@ -796,6 +837,9 @@ struct DetailView: View {
     let vodId: String
     var vodName: String = ""
     var autoplay: Bool = false
+    /// 历史续播：集名/进度（点历史进来自动播到上次位置）
+    var resumeEpisode: String = ""
+    var resumePosition: Double = 0
     @State private var vod: Vod?
     @State private var loading = true
     @State private var error: String?
@@ -1169,6 +1213,14 @@ struct DetailView: View {
     }
 
     private func playFirst(_ vod: Vod) async {
+        if !resumeEpisode.isEmpty {
+            for line in vod.lines {
+                if let i = line.episodes.firstIndex(where: { $0.name == resumeEpisode }) {
+                    await play(vod, line: line, ep: line.episodes[i], epIndex: i)
+                    return
+                }
+            }
+        }
         guard let first = firstEpisode(vod) else { return }
         await play(vod, line: first.line, ep: first.ep, epIndex: first.index)
     }
@@ -1185,6 +1237,9 @@ struct DetailView: View {
                                      candidates: [(label: line.name, url: resolved.url)])
                 it.headers = resolved.headers
                 it.vodName = vod.vodName; it.episodeName = ep.name; it.episodeIndex = epIndex
+                it.historyId = effectiveSite.key + vod.vodId
+                it.lineName = line.name
+                if ep.name == resumeEpisode { it.startPosition = resumePosition }
                 // 播放器内选集的候选是 token、不能直播，猫爪站不提供；
                 // 跨站兜底只用采集站（token 线路播不了）
                 it.excludeSiteKey = effectiveSite.key
@@ -1196,11 +1251,11 @@ struct DetailView: View {
                 resolveError = "猫爪站解析失败：\(error.localizedDescription)"
             }
         } else {
-            playing = makeItem(vod, name: ep.name, idx: epIndex)
+            playing = makeItem(vod, name: ep.name, idx: epIndex, lineName: line.name)
         }
     }
 
-    private func makeItem(_ vod: Vod, name: String, idx: Int) -> PlayingItem {
+    private func makeItem(_ vod: Vod, name: String, idx: Int, lineName: String = "") -> PlayingItem {
         // 分享页改走云转换 /parse 提取 m3u8，不直接播
         let origin = URL(string: store.configURL).flatMap { u in
             u.scheme.map { "\($0)://\(u.host ?? "")" } } ?? ""
@@ -1213,6 +1268,9 @@ struct DetailView: View {
         }
         var it = PlayingItem(title: "\(vod.vodName) \(name)", candidates: cands)
         it.vodName = vod.vodName; it.episodeName = name; it.episodeIndex = idx
+        it.historyId = effectiveSite.key + vod.vodId
+        it.lineName = lineName
+        if name == resumeEpisode { it.startPosition = resumePosition }
         // 选集入口：集数最多的一条线路的集名表，每集带各线路候选
         if let main = vod.lines.max(by: { $0.episodes.count < $1.episodes.count }) {
             it.episodes = main.episodes.enumerated().map { i, ep in

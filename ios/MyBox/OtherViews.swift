@@ -472,6 +472,8 @@ struct FavoritesView: View {
     /// 从设置页推入时为 true（复用外层导航栈，避免双导航栏）；底栏 tab 时自带导航栈
     var embedded: Bool = false
     @State private var segment = 0
+    @State private var selecting = false
+    @State private var selected: Set<String> = []
 
     private var items: [SavedItem] {
         segment == 0 ? store.favorites : store.history
@@ -495,10 +497,21 @@ struct FavoritesView: View {
                 .padding(.horizontal, 16)
 
                 if segment == 1, !store.history.isEmpty {
-                    HStack {
+                    HStack(spacing: 16) {
+                        Text("播放历史").font(.headline).foregroundColor(.black)
                         Spacer()
-                        Button("清空历史", role: .destructive) { store.clearHistory() }
-                            .font(.subheadline)
+                        if selecting {
+                            Button("删除所选(\(selected.count))", role: .destructive) {
+                                store.removeHistory(ids: selected)
+                                selected = []; selecting = false
+                            }.font(.subheadline).disabled(selected.isEmpty)
+                            Button("完成") { selecting = false; selected = [] }
+                                .font(.subheadline)
+                        } else {
+                            Button("多选") { selecting = true }.font(.subheadline)
+                            Button("清空历史", role: .destructive) { store.clearHistory() }
+                                .font(.subheadline)
+                        }
                     }
                     .padding(.horizontal, 16)
                 }
@@ -507,6 +520,13 @@ struct FavoritesView: View {
                     Text(segment == 0 ? "暂无收藏，详情页点「收藏」加入" : "暂无观看历史")
                         .foregroundColor(.gray)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if segment == 1 {
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(store.history) { item in historyRow(item) }
+                        }
+                        .padding(.horizontal, 16).padding(.bottom, 120)
+                    }
                 } else {
                     ScrollView {
                         LazyVGrid(columns: [GridItem(.fixed(PosterCard.gridWidth), spacing: 12),
@@ -525,6 +545,66 @@ struct FavoritesView: View {
             .padding(.top, 8)
             .background(Color.miraBackground)
             .navigationTitle("追剧")
+    }
+
+    private func fmtTime(_ s: Double?) -> String {
+        guard let s, s > 0 else { return "--:--" }
+        let t = Int(s)
+        return t >= 3600 ? String(format: "%d:%02d:%02d", t / 3600, t % 3600 / 60, t % 60)
+                         : String(format: "%02d:%02d", t / 60, t % 60)
+    }
+
+    @ViewBuilder
+    private func historyRow(_ item: SavedItem) -> some View {
+        let site = store.allSupportedSites.first(where: { $0.key == item.siteKey })
+        HStack(alignment: .top, spacing: 14) {
+            if selecting {
+                Image(systemName: selected.contains(item.id) ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundColor(selected.contains(item.id) ? .miraBlue : .gray)
+                    .padding(.top, 40)
+            }
+            RemoteImage(urlString: item.vodPic)
+                .frame(width: 86, height: 122).clipped()
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            VStack(alignment: .leading, spacing: 5) {
+                Text(item.vodName).font(.headline).foregroundColor(.black).lineLimit(1)
+                Text("站源：\(item.siteName)").font(.subheadline).foregroundColor(.gray)
+                if let line = item.lineName, !line.isEmpty {
+                    Text("线路：\(line)").font(.subheadline).foregroundColor(.gray)
+                }
+                if let ep = item.episodeName, !ep.isEmpty {
+                    Text("剧集：\(ep)").font(.subheadline).foregroundColor(.gray).lineLimit(2)
+                }
+                Text("观看至：\(fmtTime(item.position))").font(.subheadline).foregroundColor(.gray)
+                Text("总时长：\(fmtTime(item.duration))").font(.subheadline).foregroundColor(.gray)
+                if site == nil {
+                    Text("站点不在当前源").font(.caption.weight(.bold)).foregroundColor(.miraOrange)
+                }
+            }
+            Spacer()
+        }
+        .padding(.vertical, 12)
+        .contentShape(Rectangle())
+        .overlay(alignment: .bottom) { Divider() }
+        .background(
+            Group {
+                if !selecting, let site {
+                    NavigationLink {
+                        DetailView(site: site, vodId: item.vodId, vodName: item.vodName,
+                                   autoplay: true,
+                                   resumeEpisode: item.episodeName ?? "",
+                                   resumePosition: item.position ?? 0)
+                    } label: { Color.clear }
+                }
+            }
+        )
+        .onTapGesture {
+            if selecting {
+                if selected.contains(item.id) { selected.remove(item.id) }
+                else { selected.insert(item.id) }
+            }
+        }
     }
 
     @ViewBuilder
@@ -580,6 +660,7 @@ struct MineView: View {
     @State private var showSourceSettings = false
     @State private var showTMDBSettings = false
     @State private var showEngineLog = false
+    @State private var showConfigCenter = false
     @State private var versionTapCount = 0
     @State private var lastVersionTap: Date?
 
@@ -685,6 +766,39 @@ struct MineView: View {
                         .buttonStyle(.plain)
                     }
 
+                    sectionTitle("配置中心与弹幕")
+                    card {
+                        Button { showConfigCenter = true } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "gearshape.2")
+                                    .font(.title3).foregroundColor(.miraBlue)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("配置中心").font(.body.weight(.medium)).foregroundColor(.black)
+                                    Text("登录网盘 · 站源/网盘开关 · 同步备份")
+                                        .font(.caption).foregroundColor(.gray)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.subheadline.weight(.semibold)).foregroundColor(.gray)
+                            }.padding(16)
+                        }.buttonStyle(.plain)
+                        Divider().padding(.leading, 16)
+                        NavigationLink { DanmakuSettingsView() } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "captions.bubble")
+                                    .font(.title3).foregroundColor(.miraOrange)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("弹幕设置").font(.body.weight(.medium)).foregroundColor(.black)
+                                    Text("开关 · 透明度 · 字号 · 弹幕 API")
+                                        .font(.caption).foregroundColor(.gray)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.subheadline.weight(.semibold)).foregroundColor(.gray)
+                            }.padding(16)
+                        }.buttonStyle(.plain)
+                    }
+
                     sectionTitle("我的追剧")
                     card {
                         NavigationLink {
@@ -754,6 +868,9 @@ struct MineView: View {
             }
             .sheet(isPresented: $showEngineLog) {
                 EngineLogView()
+            }
+            .sheet(isPresented: $showConfigCenter) {
+                ConfigCenterView()
             }
             .onAppear { liveInput = store.liveURL }
         }

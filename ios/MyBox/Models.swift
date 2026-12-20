@@ -288,6 +288,11 @@ struct SavedItem: Codable, Identifiable, Hashable {
     var vodPic: String
     var remarks: String
     var date: Date
+    /// 播放历史补全（旧数据缺失为 nil）：线路/剧集/观看进度/总时长
+    var lineName: String?
+    var episodeName: String?
+    var position: Double?
+    var duration: Double?
     var id: String { siteKey + vodId }
 }
 

@@ -509,6 +509,7 @@ struct SitePickerView: View {
     @EnvironmentObject var store: Store
     @Environment(\.dismiss) private var dismiss
     var onPick: (Site) -> Void
+    @State private var showConfigCenter = false
     var body: some View {
         NavigationStack {
             List {
@@ -544,14 +545,14 @@ struct SitePickerView: View {
                 if let center = store.configCenterSite {
                     Section {
                         Button {
-                            onPick(center)
+                            showConfigCenter = true
                         } label: {
                             HStack(spacing: 8) {
                                 Image(systemName: "gearshape.2")
                                     .foregroundColor(.miraBlue)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(center.cleanName).foregroundColor(.black)
-                                    Text("登录夸克/百度等网盘 Cookie")
+                                    Text("登录网盘 · 站源/网盘开关 · 弹幕 · 同步备份")
                                         .font(.caption).foregroundColor(.gray)
                                 }
                                 Spacer()
@@ -580,6 +581,7 @@ struct SitePickerView: View {
                     Button("关闭") { dismiss() }
                 }
             }
+            .sheet(isPresented: $showConfigCenter) { ConfigCenterView() }
         }
     }
 }
