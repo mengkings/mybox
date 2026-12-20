@@ -240,6 +240,7 @@ struct LiveChannel: Identifiable, Hashable {
     var group: String
     var name: String
     var urls: [String]
+    var logo: String = ""
     var id: String { group + name }
 }
 

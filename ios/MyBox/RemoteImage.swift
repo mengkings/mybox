@@ -73,11 +73,16 @@ struct RemoteImage: View {
         return (normalizedURL(s), headers)
     }
 
-    private func load() async {
-        let resolved = Self.resolve(urlString)
-        guard let url = resolved.url else { onFailure?(); return }
+    /// 预加载进缓存（大封面高清图先下好再显示，避免先闪低清再换图）
+    static func preload(_ urlString: String) async -> Bool {
+        await fetchImage(urlString) != nil
+    }
+
+    static func fetchImage(_ urlString: String) async -> UIImage? {
+        let resolved = resolve(urlString)
+        guard let url = resolved.url else { return nil }
         if let cached = ImageCache.shared.object(forKey: url.absoluteString as NSString) {
-            image = cached; return
+            return cached
         }
         for attempt in 0..<2 {
             var req = URLRequest(url: url, timeoutInterval: 15)
@@ -87,17 +92,21 @@ struct RemoteImage: View {
                 req.setValue(host.contains("doubanio.com") ? "https://m.douban.com/movie/" : "https://\(host)/",
                              forHTTPHeaderField: "Referer")
             }
-            // imageProxy 里带的 customHeaders（Referer/UA 等）优先
             for (k, v) in resolved.headers { req.setValue(v, forHTTPHeaderField: k) }
             if let (data, resp) = try? await URLSession.shared.data(for: req),
                (resp as? HTTPURLResponse)?.statusCode == 200,
                let img = UIImage(data: data) {
                 ImageCache.shared.setObject(img, forKey: url.absoluteString as NSString)
-                image = img; return
+                return img
             }
             if attempt == 0 { try? await Task.sleep(nanoseconds: 600_000_000) }
         }
-        onFailure?()
+        return nil
+    }
+
+    private func load() async {
+        if let img = await Self.fetchImage(urlString) { image = img }
+        else { onFailure?() }
     }
 }
 

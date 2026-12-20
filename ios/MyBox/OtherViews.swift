@@ -9,82 +9,122 @@ struct LiveView: View {
     @State private var error: String?
     @State private var playing: PlayingItem?
     @State private var sourceIndex: [String: Int] = [:]
+    @State private var selectedGroup = "全部"
+    @State private var keyword = ""
+
+    /// 分类顺序：常用类靠前，其余按源里出现顺序
+    var groupNames: [String] {
+        let pref = ["央视", "卫视", "体育", "地方", "电影", "少儿", "纪录", "新闻", "音乐", "港澳台", "国际", "其他"]
+        var seen: [String] = []
+        for ch in channels where !seen.contains(ch.group) { seen.append(ch.group) }
+        return seen.sorted {
+            (pref.firstIndex(of: $0) ?? 99) < (pref.firstIndex(of: $1) ?? 99)
+        }
+    }
+
+    var filtered: [LiveChannel] {
+        channels.filter { ch in
+            (selectedGroup == "全部" || ch.group == selectedGroup)
+                && (keyword.isEmpty || ch.name.localizedCaseInsensitiveContains(keyword))
+        }
+    }
 
     var groups: [(String, [LiveChannel])] {
-        var order: [String] = []
-        var map: [String: [LiveChannel]] = [:]
-        for ch in channels {
-            if map[ch.group] == nil { order.append(ch.group) }
-            map[ch.group, default: []].append(ch)
+        groupNames.compactMap { g in
+            let list = filtered.filter { $0.group == g }
+            return list.isEmpty ? nil : (g, list)
         }
-        return order.map { ($0, map[$0] ?? []) }
     }
 
     var body: some View {
         NavigationStack {
-            Group {
-                if store.effectiveLiveURL.isEmpty {
-                    Text("先在首页填源地址，直播会随源带入；或到「设置」单独填直播地址")
-                        .foregroundColor(.gray).padding()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if loading && channels.isEmpty {
-                    ProgressView()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if let error, channels.isEmpty {
-                    VStack(spacing: 12) {
-                        Text(error).foregroundColor(.red)
-                        Button("重试") { Task { await load() } }
-                            .foregroundColor(.miraBlue)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    List {
-                        ForEach(groups, id: \.0) { group, list in
-                            Section {
-                                ForEach(list) { ch in
-                                    HStack {
-                                        Button {
-                                            let idx = min(sourceIndex[ch.id] ?? 0, max(ch.urls.count - 1, 0))
-                                            let rotated = Array(ch.urls[idx...]) + Array(ch.urls[..<idx])
-                                            var it = PlayingItem(
-                                                title: ch.name,
-                                                candidates: rotated.enumerated().map { (label: "源\($0.offset + 1)", url: $0.element) })
-                                            it.isLive = true
-                                            playing = it
-                                        } label: {
-                                            HStack {
-                                                Image(systemName: "tv").foregroundColor(.miraBlue)
-                                                Text(ch.name).foregroundColor(.black)
-                                                Spacer()
-                                                Text("\(ch.urls.count) 源")
-                                                    .font(.caption).foregroundColor(.gray)
-                                            }
-                                        }
-                                        .buttonStyle(.plain)
-                                        if ch.urls.count > 1 {
-                                            Button("换源") {
-                                                let cur = sourceIndex[ch.id] ?? 0
-                                                sourceIndex[ch.id] = (cur + 1) % ch.urls.count
-                                            }
-                                            .font(.caption)
-                                            .foregroundColor(.miraBlue)
-                                            .padding(.horizontal, 10).padding(.vertical, 5)
-                                            .background(Color.black.opacity(0.06), in: Capsule())
-                                            .buttonStyle(.plain)
-                                        }
-                                    }
-                                }
-                            } header: {
-                                Text(group)
+            VStack(spacing: 0) {
+                if !channels.isEmpty {
+                    // 分类栏：横滑胶囊，点选只看该类，不用一直往下拉
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(["全部"] + groupNames, id: \.self) { g in
+                                Button(g) { selectedGroup = g }
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundColor(selectedGroup == g ? .white : .black)
+                                    .padding(.horizontal, 14).padding(.vertical, 7)
+                                    .background(selectedGroup == g ? Color.miraBlue : Color.white,
+                                                in: Capsule())
+                                    .buttonStyle(.plain)
                             }
                         }
-                        Color.clear.frame(height: 90)
-                            .listRowBackground(Color.clear)
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                    }
+                }
+                Group {
+                    if store.effectiveLiveURL.isEmpty {
+                        Text("先在首页填源地址，直播会随源带入；或到「设置」单独填直播地址")
+                            .foregroundColor(.gray).padding()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if loading && channels.isEmpty {
+                        ProgressView()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if let error, channels.isEmpty {
+                        VStack(spacing: 12) {
+                            Text(error).foregroundColor(.red)
+                            Button("重试") { Task { await load() } }
+                                .foregroundColor(.miraBlue)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if filtered.isEmpty {
+                        Text("没有匹配的频道")
+                            .foregroundColor(.gray)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        List {
+                            ForEach(groups, id: \.0) { group, list in
+                                Section {
+                                    ForEach(list) { ch in
+                                        HStack {
+                                            Button {
+                                                let idx = min(sourceIndex[ch.id] ?? 0, max(ch.urls.count - 1, 0))
+                                                let rotated = Array(ch.urls[idx...]) + Array(ch.urls[..<idx])
+                                                var it = PlayingItem(
+                                                    title: ch.name,
+                                                    candidates: rotated.enumerated().map { (label: "源\($0.offset + 1)", url: $0.element) })
+                                                it.isLive = true
+                                                playing = it
+                                            } label: {
+                                                HStack(spacing: 12) {
+                                                    ChannelLogo(channel: ch)
+                                                    Text(ch.name).foregroundColor(.black)
+                                                    Spacer()
+                                                    Text("\(ch.urls.count) 源")
+                                                        .font(.caption).foregroundColor(.gray)
+                                                }
+                                            }
+                                            .buttonStyle(.plain)
+                                            if ch.urls.count > 1 {
+                                                Button("换源") {
+                                                    let cur = sourceIndex[ch.id] ?? 0
+                                                    sourceIndex[ch.id] = (cur + 1) % ch.urls.count
+                                                }
+                                                .font(.caption)
+                                                .foregroundColor(.miraBlue)
+                                                .padding(.horizontal, 10).padding(.vertical, 5)
+                                                .background(Color.black.opacity(0.06), in: Capsule())
+                                                .buttonStyle(.plain)
+                                            }
+                                        }
+                                    }
+                                } header: {
+                                    Text("\(group)（\(list.count)）")
+                                }
+                            }
+                            Color.clear.frame(height: 90)
+                                .listRowBackground(Color.clear)
+                        }
                     }
                 }
             }
             .background(Color.miraBackground)
             .navigationTitle("直播")
+            .searchable(text: $keyword, prompt: "搜频道，如 CCTV5 / 湖南")
             .task(id: store.effectiveLiveURL) {
                 if !store.effectiveLiveURL.isEmpty { await load() }
             }
@@ -101,10 +141,37 @@ struct LiveView: View {
         error = nil
         do {
             channels = try await API.loadLive(store.effectiveLiveURL)
+            if selectedGroup != "全部", !groupNames.contains(selectedGroup) {
+                selectedGroup = "全部"
+            }
         } catch {
             self.error = error.localizedDescription
         }
         loading = false
+    }
+}
+
+/// 台标：有图显示图（白底圆角），查不到/加载失败显示首字徽章
+private struct ChannelLogo: View {
+    let channel: LiveChannel
+    @State private var failed = false
+
+    var body: some View {
+        Group {
+            if !channel.logo.isEmpty, !failed {
+                RemoteImage(urlString: channel.logo, placeholderIcon: false,
+                            contentMode: .fit) { failed = true }
+                    .padding(4)
+            } else {
+                Text(String(channel.name.prefix(1)))
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundColor(.miraBlue)
+            }
+        }
+        .frame(width: 44, height: 32)
+        .background(Color.white, in: RoundedRectangle(cornerRadius: 7))
+        .overlay(RoundedRectangle(cornerRadius: 7)
+            .stroke(Color.black.opacity(0.07), lineWidth: 0.5))
     }
 }
 

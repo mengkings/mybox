@@ -588,22 +588,39 @@ struct EmptySourceView: View {
 private struct HeroBackdrop: View {
     let vod: Vod
     @AppStorage(TMDBSettings.defaultsKey) private var tmdbAPIKey = ""
-    @State private var hdURL: String?
+    @State private var shownURL: String?
+    @State private var shownFit = false
 
     var body: some View {
         ZStack {
-            RemoteImage(urlString: vod.vodPic, placeholderIcon: false)
-                .blur(radius: 28)
-                .overlay(Color.black.opacity(0.25))
-            if let hdURL {
-                RemoteImage(urlString: hdURL, placeholderIcon: false)
-            } else {
-                RemoteImage(urlString: vod.vodPic, placeholderIcon: false, contentMode: .fit)
+            // 高清图预加载完成前只显示深色底，不先闪原封面再换第二张
+            LinearGradient(colors: [Color(white: 0.22), Color(white: 0.10)],
+                           startPoint: .top, endPoint: .bottom)
+            if let shownURL {
+                if shownFit {
+                    RemoteImage(urlString: shownURL, placeholderIcon: false)
+                        .blur(radius: 28)
+                        .overlay(Color.black.opacity(0.25))
+                }
+                RemoteImage(urlString: shownURL, placeholderIcon: false,
+                            contentMode: shownFit ? .fit : .fill)
+                    .transition(.opacity)
             }
         }
+        .animation(.easeIn(duration: 0.35), value: shownURL)
         // 密钥保存/清除后立即重拉，TMDB 与豆瓣优先级随之切换。
         .task(id: "\(vod.vodId)|\(tmdbAPIKey.hashValue)") {
-            hdURL = await HeroArtwork.fetch(title: vod.vodName, year: vod.vodYear)
+            shownURL = nil
+            shownFit = false
+            if let hd = await HeroArtwork.fetch(title: vod.vodName, year: vod.vodYear),
+               await RemoteImage.preload(hd) {
+                shownFit = false
+                shownURL = hd
+            } else if !vod.vodPic.isEmpty, await RemoteImage.preload(vod.vodPic) {
+                // 查不到高清图才用原封面（fit + 模糊底衬），同样只出现一次
+                shownFit = true
+                shownURL = vod.vodPic
+            }
         }
     }
 }

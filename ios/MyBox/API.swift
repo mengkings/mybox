@@ -181,11 +181,44 @@ struct API {
         return resp.list
     }
 
-    /// 直播 txt（TVBox 格式）/ m3u 解析
+    /// 频道名归一（去线路/画质后缀），台标匹配用
+    static func liveBaseName(_ name: String) -> String {
+        var s = name.trimmingCharacters(in: .whitespaces)
+        for suffix in ["超清", "高清", "标清", "HD", "SD", "4K"] {
+            if s.hasSuffix(suffix) { s = String(s.dropLast(suffix.count)) }
+        }
+        if let r = s.range(of: #"\s*线路\d+$"#, options: .regularExpression) {
+            s = String(s[..<r.lowerBound])
+        }
+        return s.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// 公开台标库按名拼地址（实测 CCTV-1/湖南卫视/山东卫视等 200），
+    /// 加载失败时界面回落首字徽章。
+    static func derivedLogo(_ name: String) -> String {
+        var s = liveBaseName(name).replacingOccurrences(of: " ", with: "")
+        if s.hasPrefix("CCTV"), !s.contains("-") {
+            let rest = String(s.dropFirst(4))
+            if !rest.isEmpty { s = "CCTV-" + rest }
+        }
+        guard !s.isEmpty,
+              let enc = s.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)
+        else { return "" }
+        return "https://www.xn--rgv465a.top/tvlogo/\(enc).png"
+    }
+
+    /// 直播 txt（TVBox 格式）/ m3u 解析；txt 无台标时先试同名 .m3u 的
+    /// tvg-logo 表，再按名拼公开台标库。
     static func loadLive(_ urlString: String) async throws -> [LiveChannel] {
         let data = try await fetchData(urlString)
         guard let text = String(data: data, encoding: .utf8) else { throw APIError.badData }
-        if text.contains("#EXTM3U") { return parseM3U(text) }
+        if text.contains("#EXTM3U") {
+            return parseM3U(text).map { ch in
+                var ch = ch
+                if ch.logo.isEmpty { ch.logo = derivedLogo(ch.name) }
+                return ch
+            }
+        }
         var group = "直播"
         var channels: [LiveChannel] = []
         for raw in text.components(separatedBy: .newlines) {
@@ -205,19 +238,39 @@ struct API {
                 channels.append(LiveChannel(group: group, name: name, urls: urls))
             }
         }
-        return channels
+        // 同目录 live.m3u 带 tvg-logo（自有源即如此），按归一名补台标
+        var logoMap: [String: String] = [:]
+        if urlString.hasSuffix(".txt"),
+           let m3uData = try? await fetchData(String(urlString.dropLast(4)) + ".m3u"),
+           let m3uText = String(data: m3uData, encoding: .utf8),
+           m3uText.contains("#EXTM3U") {
+            for ch in parseM3U(m3uText) where !ch.logo.isEmpty {
+                logoMap[liveBaseName(ch.name)] = ch.logo
+            }
+        }
+        return channels.map { ch in
+            var ch = ch
+            ch.logo = logoMap[liveBaseName(ch.name)] ?? derivedLogo(ch.name)
+            return ch
+        }
     }
 
     static func parseM3U(_ text: String) -> [LiveChannel] {
         var group = "直播"
         var name = ""
+        var logo = ""
         var channels: [LiveChannel] = []
         for raw in text.components(separatedBy: .newlines) {
             let line = raw.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("#EXTINF") {
+                logo = ""
                 if let r = line.range(of: "group-title=\"") {
                     let rest = line[r.upperBound...]
                     if let end = rest.firstIndex(of: "\"") { group = String(rest[..<end]) }
+                }
+                if let r = line.range(of: "tvg-logo=\"") {
+                    let rest = line[r.upperBound...]
+                    if let end = rest.firstIndex(of: "\"") { logo = String(rest[..<end]) }
                 }
                 if let comma = line.lastIndex(of: ",") {
                     name = String(line[line.index(after: comma)...])
@@ -225,8 +278,9 @@ struct API {
             } else if line.hasPrefix("http"), !name.isEmpty {
                 if let idx = channels.firstIndex(where: { $0.name == name && $0.group == group }) {
                     channels[idx].urls.append(line)
+                    if channels[idx].logo.isEmpty { channels[idx].logo = logo }
                 } else {
-                    channels.append(LiveChannel(group: group, name: name, urls: [line]))
+                    channels.append(LiveChannel(group: group, name: name, urls: [line], logo: logo))
                 }
                 name = ""
             }
