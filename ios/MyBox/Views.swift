@@ -145,6 +145,7 @@ struct PlayerScreen: View {
     @State private var skippedOutroFor = ""
     @State private var showEpisodes = false
     @State private var showLines = false
+    @State private var showCast = false
     @State private var episodeName: String = ""
     @State private var episodeCandidates: [(label: String, url: String)]?
     @State private var hideTask: Task<Void, Never>?
@@ -243,6 +244,9 @@ struct PlayerScreen: View {
         }
         .sheet(isPresented: $showEpisodes) { episodeSheet }
         .sheet(isPresented: $showLines) { lineSheet }
+        .sheet(isPresented: $showCast) {
+            CastSheet(mediaURL: all[safe: index].flatMap { Self.normalizedURL($0.url) }, title: title)
+        }
     }
 
     private var controls: some View {
@@ -332,6 +336,9 @@ struct PlayerScreen: View {
                               ? "captions.bubble.fill" : "captions.bubble")
                     }
                     Spacer()
+                    Button { showCast = true } label: {
+                        Label("投屏", systemImage: "airplayvideo")
+                    }
                     Button { toggleOrientation() } label: {
                         Label("全屏", systemImage: "arrow.up.left.and.arrow.down.right")
                     }

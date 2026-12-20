@@ -358,13 +358,16 @@ final class CatNodeEngine {
         lock.lock(); nodeStarted = true; lock.unlock()
 
         let thread = Thread {
+            // --security-revert=CVE-2023-46809：恢复 RSA_PKCS1_PADDING 私钥解密
+            // （瓜子等站依赖，Node 18.19+ 默认禁用会报 no longer supported）
             var args: [UnsafeMutablePointer<CChar>?] = [
                 strdup("node"),
+                strdup("--security-revert=CVE-2023-46809"),
                 strdup(bootstrap.path),
                 strdup(fileName),
                 nil,
             ]
-            let rc = node_start(3, &args)
+            let rc = node_start(4, &args)
             CatNodeEngine.log("node_start 返回 rc=\(rc)")
         }
         thread.stackSize = 16 * 1024 * 1024
