@@ -871,7 +871,9 @@ struct DetailView: View {
     @State private var resolving = false
     @State private var resolveError: String?
     @State private var showSearch = false
-    @State private var castPeople: [CastPerson] = []
+@State private var castPeople: [CastPerson] = []
+    @State private var meta = DetailMeta()
+    @State private var detailBackdrop = ""
     /// 跨站兜底时详情实际来自的站（播放 token 归它管）
     @State private var detailSite: Site?
     private var effectiveSite: Site { detailSite ?? site }
@@ -940,6 +942,16 @@ struct DetailView: View {
                     Task {
                         castPeople = await CastPhotos.fetch(title: vod.vodName, year: vod.vodYear)
                     }
+                    Task {
+                        // MiraPlay 同款详情数据：TMDB 日期/类型/时长/剧照/类似，
+                        // 顶部剧照 TMDB 优先、豆瓣补（HeroArtwork 已含此优先级）
+                        meta = await TMDBClient.detailMeta(title: vod.vodName, year: vod.vodYear)
+                        detailBackdrop = meta.backdrop
+                        if detailBackdrop.isEmpty {
+                            detailBackdrop = await HeroArtwork.fetch(
+                                title: vod.vodName, year: vod.vodYear) ?? ""
+                        }
+                    }
                     if autoplay {
                         await playFirst(vod)
                     }
@@ -997,12 +1009,14 @@ struct DetailView: View {
     }
 
     private func content(_ vod: Vod) -> some View {
-        VStack(alignment: .leading, spacing: 22) {
+        VStack(alignment: .leading, spacing: 24) {
             hero(vod)
-            if !vod.cleanContent.isEmpty {
+            // 简介：源站优先，空了用 TMDB overview
+            let synopsis = vod.cleanContent.isEmpty ? meta.overview : vod.cleanContent
+            if !synopsis.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("简介").font(.title3.bold()).foregroundColor(.white)
-                    Text(vod.cleanContent)
+                    Text(synopsis)
                         .font(.body).foregroundColor(.white.opacity(0.9))
                         .lineSpacing(4)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1011,104 +1025,233 @@ struct DetailView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 20)
             }
-            if vod.lines.count > 1 {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("线路").font(.title3.bold()).foregroundColor(.white)
-                    // 线路胶囊流式换行：两三排内完整显示，不横滑；选中白底黑字
-                    FlowLayout(spacing: 9, lineSpacing: 9) {
-                        ForEach(Array(vod.lines.enumerated()), id: \.offset) { i, line in
-                            Button(line.name) { lineIndex = i }
-                                .lineLimit(1).fixedSize()
-                                .font(.subheadline.weight(i == lineIndex ? .semibold : .regular))
-                                .padding(.horizontal, 16).padding(.vertical, 8)
-                                .background(i == lineIndex ? Color.white : Color.white.opacity(0.16),
-                                            in: Capsule())
-                                .foregroundColor(i == lineIndex ? .black : .white)
-                                .buttonStyle(.plain)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .padding(.horizontal, 20)
-            }
-            if let line = vod.lines[safe: lineIndex] ?? vod.lines.first {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("选集").font(.title3.bold()).foregroundColor(.white)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 78), spacing: 10)], spacing: 10) {
-                        ForEach(Array(line.episodes.enumerated()), id: \.offset) { epIndex, ep in
-                            Button(ep.name) {
-                                Task { await play(vod, line: line, ep: ep, epIndex: epIndex) }
-                            }
-                            .font(.subheadline).lineLimit(1)
-                            .frame(maxWidth: .infinity).padding(.vertical, 11)
-                            .background(Color.white.opacity(0.14),
-                                        in: RoundedRectangle(cornerRadius: 10))
-                            .foregroundColor(.white)
-                            .buttonStyle(.plain)
-                            .disabled(resolving)
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 20)
-            }
+            episodeSection(vod)
             castRow(vod)
+            similarRow
             Spacer(minLength: 60)
         }
         .frame(width: UIScreen.main.bounds.width)
     }
 
+    /// 线路下拉 + 选集横版剧照卡两列（MiraPlay 同款）：
+    /// 卡图优先 TMDB 分集剧照，无则顶部剧照/海报兜底，文件名在卡下。
+    @ViewBuilder
+    private func episodeSection(_ vod: Vod) -> some View {
+        if let line = vod.lines[safe: lineIndex] ?? vod.lines.first {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 10) {
+                    Text("选集").font(.title3.bold()).foregroundColor(.white)
+                    Spacer()
+                    if vod.lines.count > 1 {
+                        Menu {
+                            ForEach(Array(vod.lines.enumerated()), id: \.offset) { i, l in
+                                Button {
+                                    lineIndex = i
+                                } label: {
+                                    if i == lineIndex {
+                                        Label(l.name, systemImage: "checkmark")
+                                    } else {
+                                        Text(l.name)
+                                    }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Text(line.name).lineLimit(1)
+                                Image(systemName: "chevron.up.chevron.down")
+                                    .font(.caption2.weight(.bold))
+                            }
+                            .font(.subheadline.weight(.medium))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 14).padding(.vertical, 8)
+                            .background(Color.white.opacity(0.16), in: Capsule())
+                        }
+                    } else {
+                        Text(line.name)
+                            .font(.subheadline).foregroundColor(.white.opacity(0.7))
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.horizontal, 20)
+
+                let cardW = (UIScreen.main.bounds.width - 40 - 12) / 2
+                LazyVGrid(columns: [GridItem(.fixed(cardW), spacing: 12),
+                                    GridItem(.fixed(cardW), spacing: 12)],
+                          spacing: 16) {
+                    ForEach(Array(line.episodes.enumerated()), id: \.offset) { epIndex, ep in
+                        Button {
+                            Task { await play(vod, line: line, ep: ep, epIndex: epIndex) }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 7) {
+                                ZStack(alignment: .bottomLeading) {
+                                    RemoteImage(
+                                        urlString: meta.episodeStills[epIndex]
+                                            ?? (detailBackdrop.isEmpty ? vod.vodPic : detailBackdrop),
+                                        placeholderIcon: false)
+                                        .frame(width: cardW, height: cardW * 9 / 16)
+                                        .clipped()
+                                    Image(systemName: "play.circle.fill")
+                                        .font(.system(size: 26))
+                                        .foregroundColor(.white.opacity(0.92))
+                                        .shadow(color: .black.opacity(0.5), radius: 6)
+                                        .padding(8)
+                                }
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                                Text(ep.name)
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundColor(.white)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                                    .frame(width: cardW, alignment: .leading)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(resolving)
+                    }
+                }
+                .padding(.horizontal, 20)
+            }
+        }
+    }
+
+    /// 类似作品横滑海报（红评分徽章），点开进搜索页搜该片名；
+    /// 无 TMDB 数据时整行不显示，不造假。
+    @ViewBuilder
+    private var similarRow: some View {
+        if !meta.similar.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("类似作品").font(.title3.bold()).foregroundColor(.white)
+                    .padding(.horizontal, 20)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 12) {
+                        ForEach(meta.similar) { item in
+                            NavigationLink {
+                                SearchView(initialKeyword: item.title)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    ZStack(alignment: .topLeading) {
+                                        RemoteImage(urlString: item.poster,
+                                                    placeholderIcon: false)
+                                            .frame(width: 108, height: 153)
+                                            .clipped()
+                                        if item.rating > 0 {
+                                            Text(String(format: "%.1f", item.rating))
+                                                .font(.caption2.weight(.bold))
+                                                .foregroundColor(.white)
+                                                .padding(.horizontal, 6).padding(.vertical, 3)
+                                                .background(Color.red,
+                                                            in: RoundedRectangle(cornerRadius: 5))
+                                                .padding(6)
+                                        }
+                                    }
+                                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                                    Text(item.title)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundColor(.white)
+                                        .lineLimit(1)
+                                        .frame(width: 108, alignment: .leading)
+                                    if !item.year.isEmpty {
+                                        Text(item.year)
+                                            .font(.caption).foregroundColor(.white.opacity(0.6))
+                                    }
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                }
+            }
+        }
+    }
+
+    /// 日期 · 类型 · 时长（居中）：TMDB 优先，缺项回落源站年份/类型/地区，
+    /// 没有的项不显示、不造假。
+    private func metaLine(_ vod: Vod) -> String {
+        var parts: [String] = []
+        if !meta.date.isEmpty { parts.append(meta.date) }
+        else if !vod.vodYear.isEmpty { parts.append(vod.vodYear) }
+        if !meta.genres.isEmpty { parts.append(meta.genres.prefix(3).joined(separator: "/")) }
+        else if !vod.typeName.isEmpty { parts.append(vod.typeName) }
+        if meta.runtimeMinutes > 0 {
+            parts.append(meta.runtimeMinutes >= 60
+                ? "\(meta.runtimeMinutes / 60)小时\(meta.runtimeMinutes % 60)分钟"
+                : "\(meta.runtimeMinutes)分钟")
+        } else if !vod.vodArea.isEmpty {
+            parts.append(vod.vodArea)
+        }
+        if !vod.vodRemarks.isEmpty { parts.append(vod.vodRemarks) }
+        return parts.joined(separator: " · ")
+    }
+
     private func hero(_ vod: Vod) -> some View {
-        VStack(spacing: 12) {
-            RemoteImage(urlString: vod.vodPic)
-                .frame(width: 176, height: 250)
-                .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 14))
-                .shadow(color: .black.opacity(0.5), radius: 18, y: 8)
-            Text(vod.vodName)
-                .font(.system(size: 28, weight: .bold))
-                .foregroundColor(.white)
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
-            HStack(spacing: 8) {
+        VStack(spacing: 0) {
+            // 顶部剧照渐变融进取色深底（MiraPlay 同款）
+            ZStack(alignment: .bottom) {
+                RemoteImage(urlString: detailBackdrop.isEmpty ? vod.vodPic : detailBackdrop,
+                            placeholderIcon: false)
+                    .frame(width: UIScreen.main.bounds.width,
+                           height: UIScreen.main.bounds.height * 0.42)
+                    .clipped()
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0.45),
+                        .init(color: .black.opacity(0.55), location: 0.78),
+                        .init(color: .black.opacity(0.92), location: 1),
+                    ],
+                    startPoint: .top, endPoint: .bottom)
+            }
+            VStack(spacing: 10) {
+                Text(vod.vodName)
+                    .font(.system(size: 30, weight: .heavy))
+                    .foregroundColor(.white)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                let line = metaLine(vod)
+                if !line.isEmpty {
+                    Text(line)
+                        .font(.subheadline)
+                        .foregroundColor(.white.opacity(0.85))
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                }
                 if let rating = vod.ratingText {
                     RatingBadge(text: rating)
                 }
-                let meta = [vod.typeName, vod.vodYear, vod.vodArea, vod.vodRemarks]
-                    .filter { !$0.isEmpty }.joined(separator: " · ")
-                if !meta.isEmpty {
-                    Text(meta)
-                        .font(.subheadline)
-                        .foregroundColor(.white.opacity(0.85))
-                        .lineLimit(1)
-                }
-            }
-            if let first = firstEpisode(vod) {
-                Button {
-                    Task { await play(vod, line: first.line, ep: first.ep, epIndex: first.index) }
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "play.fill")
-                        Text("播放").font(.headline)
-                        Text(first.ep.name)
-                            .font(.caption)
-                            .foregroundColor(.black.opacity(0.55))
-                            .lineLimit(1)
+                if let first = firstEpisode(vod) {
+                    Button {
+                        Task { await play(vod, line: first.line, ep: first.ep, epIndex: first.index) }
+                    } label: {
+                        VStack(spacing: 2) {
+                            HStack(spacing: 8) {
+                                Image(systemName: "play.fill")
+                                Text("播放").font(.headline)
+                            }
+                            // 文件名副行：首集名（线路名在前，有则显示）
+                            Text(first.line.name.isEmpty
+                                    ? first.ep.name
+                                    : "\(first.line.name) · \(first.ep.name)")
+                                .font(.caption)
+                                .foregroundColor(.black.opacity(0.55))
+                                .lineLimit(1)
+                        }
+                        .foregroundColor(.black)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(Color.white, in: Capsule())
                     }
-                    .foregroundColor(.black)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
-                    .background(Color.white, in: Capsule())
+                    .buttonStyle(.plain)
+                    .disabled(resolving)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 6)
                 }
-                .buttonStyle(.plain)
-                .disabled(resolving)
-                .padding(.horizontal, 20)
-                .padding(.top, 4)
+                iconRow(vod)
+                    .padding(.top, 8)
             }
-            iconRow(vod)
-                .padding(.top, 2)
+            .padding(.horizontal, 8)
+            .padding(.top, 14)
+            .frame(maxWidth: .infinity)
         }
-        .padding(.top, 96)
         .frame(maxWidth: .infinity)
     }
 
@@ -1169,6 +1312,10 @@ struct DetailView: View {
             castPeople.filter { !$0.avatar.isEmpty }
                 .map { (CastPhotos.norm($0.name), $0.avatar) },
             uniquingKeysWith: { first, _ in first })
+        let characterByName = Dictionary(
+            castPeople.filter { !$0.character.isEmpty }
+                .map { (CastPhotos.norm($0.name), $0.character) },
+            uniquingKeysWith: { first, _ in first })
         let useDoubanList = actors.isEmpty && directors.isEmpty && !castPeople.isEmpty
         if !actors.isEmpty || !directors.isEmpty || useDoubanList {
             VStack(alignment: .leading, spacing: 12) {
@@ -1179,16 +1326,19 @@ struct DetailView: View {
                         if useDoubanList {
                             ForEach(Array(castPeople.prefix(23))) { person in
                                 castCell(name: person.name, role: person.role,
-                                         avatar: person.avatar)
+                                         avatar: person.avatar,
+                                         character: person.character)
                             }
                         } else {
                             ForEach(Array(directors.prefix(3).enumerated()), id: \.offset) { _, name in
                                 castCell(name: name, role: "导演",
-                                         avatar: avatarByName[CastPhotos.norm(name)] ?? "")
+                                         avatar: avatarByName[CastPhotos.norm(name)] ?? "",
+                                         character: characterByName[CastPhotos.norm(name)] ?? "")
                             }
                             ForEach(Array(actors.prefix(20).enumerated()), id: \.offset) { _, name in
                                 castCell(name: name, role: "演员",
-                                         avatar: avatarByName[CastPhotos.norm(name)] ?? "")
+                                         avatar: avatarByName[CastPhotos.norm(name)] ?? "",
+                                         character: characterByName[CastPhotos.norm(name)] ?? "")
                             }
                         }
                     }
@@ -1200,28 +1350,33 @@ struct DetailView: View {
         }
     }
 
-    private func castCell(name: String, role: String, avatar: String = "") -> some View {
-        VStack(spacing: 6) {
+    private func castCell(name: String, role: String, avatar: String = "",
+                          character: String = "") -> some View {
+        VStack(alignment: .leading, spacing: 6) {
             ZStack {
-                Circle().fill(Color.white.opacity(0.18))
+                RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.18))
                 if avatar.isEmpty {
                     Text(String(name.prefix(1)))
-                        .font(.headline).foregroundColor(.white)
+                        .font(.title3.bold()).foregroundColor(.white)
                 } else {
                     RemoteImage(urlString: avatar, placeholderIcon: false)
-                        .frame(width: 56, height: 56)
-                        .clipShape(Circle())
+                        .frame(width: 84, height: 84)
+                        .clipped()
                 }
             }
-            .frame(width: 56, height: 56)
+            .frame(width: 84, height: 84)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
             Text(name)
-                .font(.caption).foregroundColor(.white)
+                .font(.subheadline.weight(.medium)).foregroundColor(.white)
                 .lineLimit(1)
-                .frame(width: 64)
-            Text(role)
-                .font(.caption2).foregroundColor(.white.opacity(0.6))
+                .frame(width: 84, alignment: .leading)
+            // 角色名优先（饰演谁），无数据回落导演/演员
+            Text(character.isEmpty ? role : character)
+                .font(.caption).foregroundColor(.white.opacity(0.6))
+                .lineLimit(1)
+                .frame(width: 84, alignment: .leading)
         }
-        .frame(width: 64)
+        .frame(width: 84)
     }
 
     // MARK: - 播放

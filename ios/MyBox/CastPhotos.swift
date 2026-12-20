@@ -98,7 +98,8 @@ enum TMDBClient {
         } else {
             avatar = ""
         }
-        return CastPerson(name: name, role: role, avatar: avatar)
+        return CastPerson(name: name, role: role, avatar: avatar,
+                          character: (raw["character"] as? String) ?? "")
     }
 
     private static func imageURL(path: String, size: String) -> String {
@@ -186,6 +187,8 @@ struct CastPerson: Identifiable, Hashable {
     var name: String
     var role: String
     var avatar: String
+    /// 饰演角色名（TMDB credits character / 豆瓣 roles），无数据为空不造假
+    var character: String = ""
     var id: String { role + name }
 }
 
@@ -265,7 +268,9 @@ enum CastPhotos {
             for person in (celeb[field] as? [[String: Any]]) ?? [] {
                 guard let name = person["name"] as? String, !name.isEmpty else { continue }
                 let avatar = ((person["avatar"] as? [String: Any])?["normal"] as? String) ?? ""
-                out.append(CastPerson(name: name, role: role, avatar: avatar))
+                let roles = (person["roles"] as? [String]) ?? []
+                out.append(CastPerson(name: name, role: role, avatar: avatar,
+                                      character: roles.first ?? ""))
             }
         }
         return out
@@ -378,5 +383,81 @@ enum PosterArtwork {
         }
         lock.lock(); cache[key] = result; lock.unlock()
         return result.isEmpty ? nil : result
+    }
+}
+
+/// 详情页元数据（MiraPlay 同款详情用）：日期/类型/时长/简介/演职角色名/
+/// 分集剧照/类似作品。TMDB 有密钥时取 TMDB；无密钥返回空，
+/// 界面回落源站字段与豆瓣图，缺数据不造假。
+struct SimilarItem: Identifiable, Hashable {
+    var title: String
+    var poster: String
+    var rating: Double
+    var year: String
+    var id: String { title + year }
+}
+
+struct DetailMeta {
+    var date: String = ""
+    var genres: [String] = []
+    var runtimeMinutes: Int = 0
+    var overview: String = ""
+    var backdrop: String = ""
+    /// 集序 -> 分集剧照（TMDB tv season 1 still_path）
+    var episodeStills: [Int: String] = [:]
+    var similar: [SimilarItem] = []
+}
+
+extension TMDBClient {
+    static func detailMeta(title: String, year: String) async -> DetailMeta {
+        var meta = DetailMeta()
+        guard let match = await search(title: title, year: year),
+              let obj = await get(
+                path: "/3/\(match.mediaType)/\(match.id)",
+                queryItems: [URLQueryItem(name: "append_to_response",
+                                          value: "similar,recommendations")])
+        else { return meta }
+        meta.date = (obj["release_date"] as? String)
+            ?? (obj["first_air_date"] as? String) ?? ""
+        meta.genres = ((obj["genres"] as? [[String: Any]]) ?? [])
+            .compactMap { $0["name"] as? String }
+        if let runtime = obj["runtime"] as? Int, runtime > 0 {
+            meta.runtimeMinutes = runtime
+        } else if let runtimes = obj["episode_run_time"] as? [Int],
+                  let first = runtimes.first, first > 0 {
+            meta.runtimeMinutes = first
+        }
+        meta.overview = (obj["overview"] as? String) ?? ""
+        if let path = obj["backdrop_path"] as? String, !path.isEmpty {
+            meta.backdrop = imageURL(path: path, size: "w1280")
+        }
+        // 类似作品：similar 优先，空了用 recommendations
+        for key in ["similar", "recommendations"] where meta.similar.isEmpty {
+            let results = ((obj[key] as? [String: Any])?["results"] as? [[String: Any]]) ?? []
+            meta.similar = results.compactMap { r in
+                let t = (r["title"] as? String) ?? (r["name"] as? String) ?? ""
+                guard !t.isEmpty else { return nil }
+                let posterPath = (r["poster_path"] as? String) ?? ""
+                let date = (r["release_date"] as? String)
+                    ?? (r["first_air_date"] as? String) ?? ""
+                return SimilarItem(
+                    title: t,
+                    poster: posterPath.isEmpty ? "" : imageURL(path: posterPath, size: "w342"),
+                    rating: (r["vote_average"] as? Double) ?? 0,
+                    year: String(date.prefix(4)))
+            }.prefix(15).map { $0 }
+        }
+        // 分集剧照（剧集类）：season 1 每集 still_path，按集序对位
+        if match.mediaType == "tv",
+           let season = await get(path: "/3/tv/\(match.id)/season/1"),
+           let episodes = season["episodes"] as? [[String: Any]] {
+            for ep in episodes {
+                guard let n = ep["episode_number"] as? Int, n >= 1,
+                      let still = ep["still_path"] as? String, !still.isEmpty
+                else { continue }
+                meta.episodeStills[n - 1] = imageURL(path: still, size: "w500")
+            }
+        }
+        return meta
     }
 }
