@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// MiraPlay 风主题色：浅色白底、蓝色选中、橙色评分/计数徽章。
 extension Color {
@@ -89,10 +90,14 @@ struct RootView: View {
 
 /// 启动页（MiraPlay 风）：白底居中 mybox 图标，加载源时显示状态文字
 /// （正在对比 MD5 / 正在下载文件…）；失败显示「源加载失败」+
-/// 重新加载 / 重设源地址按钮。
+/// 重新加载 / 重设源地址按钮，左上角锤子=清缓存，右上角=分享源地址/日志。
 struct SplashView: View {
     @EnvironmentObject var store: Store
     var onResetSource: () -> Void
+    @State private var showClearConfirm = false
+    @State private var showShare = false
+
+    private var failed: Bool { store.configError != nil && !store.loadingConfig }
 
     var body: some View {
         ZStack {
@@ -141,8 +146,61 @@ struct SplashView: View {
                 }
                 Spacer().frame(height: 90)
             }
+            if failed {
+                VStack {
+                    HStack {
+                        Button { showClearConfirm = true } label: {
+                            Image(systemName: "hammer")
+                                .font(.system(size: 19, weight: .medium))
+                                .foregroundColor(.black)
+                                .frame(width: 46, height: 46)
+                                .background(Color.white, in: Circle())
+                                .overlay(Circle().stroke(Color.black.opacity(0.08), lineWidth: 0.5))
+                                .shadow(color: .black.opacity(0.06), radius: 8, y: 3)
+                        }
+                        .buttonStyle(.plain)
+                        Spacer()
+                        Button { showShare = true } label: {
+                            Image(systemName: "square.and.arrow.up")
+                                .font(.system(size: 19, weight: .medium))
+                                .foregroundColor(.black)
+                                .frame(width: 46, height: 46)
+                                .background(Color.white, in: Circle())
+                                .overlay(Circle().stroke(Color.black.opacity(0.08), lineWidth: 0.5))
+                                .shadow(color: .black.opacity(0.06), radius: 8, y: 3)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+                    Spacer()
+                }
+            }
+        }
+        .alert("清空缓存", isPresented: $showClearConfirm) {
+            Button("取消", role: .cancel) {}
+            Button("确认") {
+                Task { await store.clearSourceCacheAndReload() }
+            }
+        } message: {
+            Text("即将清空当前源的所有缓存并重新加载，请确认")
+        }
+        .sheet(isPresented: $showShare) {
+            ShareSheet(items: [
+                "mybox 源地址：\(store.configURL)",
+                CatNodeEngine.readLog(),
+            ])
         }
     }
+}
+
+/// 系统分享面板（源地址 + 引擎日志）
+struct ShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+    func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
 }
 
 private struct SplashButtonStyle: ButtonStyle {

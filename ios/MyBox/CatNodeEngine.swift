@@ -27,6 +27,22 @@ final class CatNodeEngine {
     private let lock = NSLock()
     private var startedSource: String?
     private var starting: Task<Void, Error>?
+    /// node_start 已调用过（一个进程只能一次）：首启失败重试走监督层热切换，
+    /// 不再二次 node_start。
+    private var nodeStarted = false
+
+    /// 清当前源缓存：脚本/真身 bundle/源数据文件全删（保留引擎日志），
+    /// 下次加载重新对比 MD5、重新下载。
+    static func clearSourceCache() {
+        let fm = FileManager.default
+        if let items = try? fm.contentsOfDirectory(at: workDir, includingPropertiesForKeys: nil) {
+            for item in items where item.lastPathComponent != "engine.log" {
+                try? fm.removeItem(at: item)
+            }
+        }
+        ImageCache.shared.removeAllObjects()
+        log("已清空源缓存")
+    }
 
     enum EngineError: LocalizedError {
         case switchFailed(String)
@@ -196,10 +212,21 @@ final class CatNodeEngine {
         return fileName
     }
 
+    /// 清缓存后强制重加载当前源：重新下载脚本，监督层同进程重跑该源。
+    /// 引擎还没起过时只清缓存，正常首启会重新下载。
+    func forceReload(sourceURL: String,
+                     onPhase: @MainActor @escaping (String) -> Void = { _ in }) async throws {
+        lock.lock(); let started = nodeStarted; lock.unlock()
+        guard started else { return }
+        try await switchSource(to: sourceURL, onPhase: onPhase, force: true)
+        lock.lock(); startedSource = sourceURL; lock.unlock()
+    }
+
     /// 热换源：脚本备好后通知监督层同进程加载新源并切代理
     private func switchSource(to sourceURL: String,
-                              onPhase: @MainActor @escaping (String) -> Void) async throws {
-        Self.log("=== 热换源 -> \(sourceURL)")
+                              onPhase: @MainActor @escaping (String) -> Void,
+                              force: Bool = false) async throws {
+        Self.log("=== 热换源 -> \(sourceURL) force=\(force)")
         let fileName = try await prepareScript(sourceURL: sourceURL, onPhase: onPhase)
         await onPhase("正在切换源")
         guard let url = URL(string: "\(Self.baseURL)/__mybox/switch") else {
@@ -208,7 +235,8 @@ final class CatNodeEngine {
         var req = URLRequest(url: url, timeoutInterval: 150)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try JSONSerialization.data(withJSONObject: ["file": fileName])
+        req.httpBody = try JSONSerialization.data(
+            withJSONObject: ["file": fileName, "force": force])
         do {
             let (data, resp) = try await URLSession.shared.data(for: req)
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
@@ -234,6 +262,14 @@ final class CatNodeEngine {
     private func boot(sourceURL: String,
                       onPhase: @MainActor @escaping (String) -> Void) async throws {
         Self.installCrashHandlers()
+        // 首启失败后重试/清缓存重加载：Node 已在跑，走监督层热切换，
+        // 不能二次 node_start（一个进程只能一次，二次调用会崩）。
+        lock.lock(); let alreadyStarted = nodeStarted; lock.unlock()
+        if alreadyStarted {
+            Self.log("=== 引擎已在运行，热切换加载 source=\(sourceURL)")
+            try await switchSource(to: sourceURL, onPhase: onPhase)
+            return
+        }
         Self.log("=== 引擎启动 source=\(sourceURL)")
         let fm = FileManager.default
         let dir = Self.workDir
@@ -257,6 +293,7 @@ final class CatNodeEngine {
         setvbuf(stdout, nil, _IONBF, 0)
         setvbuf(stderr, nil, _IONBF, 0)
         Self.log("node_start 线程启动，初始脚本 \(fileName)")
+        lock.lock(); nodeStarted = true; lock.unlock()
 
         let thread = Thread {
             var args: [UnsafeMutablePointer<CChar>?] = [
@@ -412,8 +449,8 @@ final class CatNodeEngine {
       if (!port) throw new Error('源服务未就绪（health 不通）');
       return { file, mod: m, port };
     }
-    async function switchTo(file) {
-      if (current && current.file === file && await health(current.port)) return current;
+    async function switchTo(file, force) {
+      if (!force && current && current.file === file && await health(current.port)) return current;
       const prev = current;
       const next = await loadSource(file); // 失败抛错，prev 仍在跑、代理未切
       backendPort = next.port;
@@ -439,10 +476,12 @@ final class CatNodeEngine {
         req.on('data', (c) => { body += c; });
         req.on('end', async () => {
           try {
-            const file = JSON.parse(body || '{}').file;
+            const parsed = JSON.parse(body || '{}');
+            const file = parsed.file;
             if (!file || !/^[\\w.-]+\\.js$/.test(file)) throw new Error('脚本文件名不正确');
             if (!switching) {
-              switching = switchTo(file).finally(() => { switching = null; });
+              switching = switchTo(file, !!parsed.force)
+                .finally(() => { switching = null; });
             }
             const next = await switching;
             sendJSON(res, 200, { ok: true, file: next.file, backendPort: next.port });

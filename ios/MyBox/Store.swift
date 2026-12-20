@@ -133,6 +133,29 @@ final class Store: ObservableObject {
         UserDefaults.standard.removeObject(forKey: "searchHistory")
     }
 
+    /// 清空当前源所有缓存并重新加载（失败页锤子图标）：脚本/真身/图片缓存
+    /// 全清，猫爪源同进程强制重跑，普通源重新拉配置。
+    func clearSourceCacheAndReload() async {
+        CatNodeEngine.clearSourceCache()
+        config = nil
+        configError = nil
+        if CatNodeEngine.isCatSource(configURL) {
+            loadingConfig = true
+            loadPhase = "正在对比 MD5"
+            do {
+                try await CatNodeEngine.shared.forceReload(configURL) { [weak self] phase in
+                    self?.loadPhase = phase
+                }
+            } catch {
+                configError = error.localizedDescription
+                loadingConfig = false
+                return
+            }
+            loadingConfig = false
+        }
+        await loadConfig()
+    }
+
     func loadConfig() async {
         guard !configURL.isEmpty else { return }
         loadingConfig = true
