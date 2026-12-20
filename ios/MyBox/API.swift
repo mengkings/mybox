@@ -245,7 +245,7 @@ struct API {
                     }
                 }
                 var lastError: Error = APIError.message("详情为空（该站可能只是推荐站，无详情）")
-                for await (vod, err) in group {
+                for try await (vod, err) in group {
                     if let vod { group.cancelAll(); return vod }
                     if let err { lastError = err }
                 }
