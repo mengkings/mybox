@@ -14,6 +14,7 @@ struct MyBoxApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(store)
+                .environment(\.locale, Locale(identifier: "zh_Hans"))
                 .preferredColorScheme(.light)
                 .tint(.miraBlue)
         }

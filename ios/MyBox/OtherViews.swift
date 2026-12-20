@@ -151,7 +151,9 @@ struct LiveView: View {
     }
 }
 
-/// 台标：有图显示图（白底圆角），查不到/加载失败显示首字徽章
+/// 台标：有图显示图（白底圆角），查不到/加载失败显示首字徽章。
+/// 台标图本身带台名小字，显示区放大到 68×42、内边距压到 1，
+/// 名字才看得清（1.9.0 的 44×32 太小）。
 private struct ChannelLogo: View {
     let channel: LiveChannel
     @State private var failed = false
@@ -161,14 +163,14 @@ private struct ChannelLogo: View {
             if !channel.logo.isEmpty, !failed {
                 RemoteImage(urlString: channel.logo, placeholderIcon: false,
                             contentMode: .fit) { failed = true }
-                    .padding(4)
+                    .padding(1)
             } else {
-                Text(String(channel.name.prefix(1)))
-                    .font(.system(size: 15, weight: .bold))
+                Text(String(channel.name.prefix(2)))
+                    .font(.system(size: 17, weight: .bold))
                     .foregroundColor(.miraBlue)
             }
         }
-        .frame(width: 44, height: 32)
+        .frame(width: 68, height: 42)
         .background(Color.white, in: RoundedRectangle(cornerRadius: 7))
         .overlay(RoundedRectangle(cornerRadius: 7)
             .stroke(Color.black.opacity(0.07), lineWidth: 0.5))
@@ -521,7 +523,7 @@ struct FavoritesView: View {
 
     @ViewBuilder
     private func savedCard(_ item: SavedItem) -> some View {
-        if let site = store.supportedSites.first(where: { $0.key == item.siteKey }) {
+        if let site = store.allSupportedSites.first(where: { $0.key == item.siteKey }) {
             NavigationLink {
                 DetailView(site: site, vodId: item.vodId, vodName: item.vodName)
             } label: {
@@ -1051,7 +1053,7 @@ struct SearchSiteFilterView: View {
         NavigationStack {
             List {
                 Section {
-                    ForEach(store.supportedSites) { site in
+                    ForEach(store.searchableSites) { site in
                         Toggle(isOn: Binding(
                             get: { !store.disabledSearchSites.contains(site.key) },
                             set: { store.setSearchSite(site.key, enabled: $0) }

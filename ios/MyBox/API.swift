@@ -73,7 +73,15 @@ struct API {
             let key = (s["key"] as? String) ?? api
             let name = (s["name"] as? String) ?? key
             let type = (s["type"] as? Int) ?? 3
-            return Site(key: key, name: name, type: type, api: api)
+            // searchable/changeable 标记：0/1 数字或 true/false，缺失按 1
+            func flag(_ k: String) -> Int {
+                if let v = s[k] as? Int { return v }
+                if let b = s[k] as? Bool { return b ? 1 : 0 }
+                if let n = s[k] as? NSNumber { return n.intValue }
+                return 1
+            }
+            return Site(key: key, name: name, type: type, api: api,
+                        searchable: flag("searchable"), changeable: flag("changeable"))
         }
         guard !sites.isEmpty else { throw APIError.badData }
         return TVBoxConfig(sites: sites, lives: [])
@@ -217,11 +225,11 @@ struct API {
         let data = try await fetchData(urlString)
         guard let text = String(data: data, encoding: .utf8) else { throw APIError.badData }
         if text.contains("#EXTM3U") {
-            return parseM3U(text).map { ch in
+            return mergeChannels(parseM3U(text).map { ch in
                 var ch = ch
                 if ch.logo.isEmpty { ch.logo = derivedLogo(ch.name) }
                 return ch
-            }
+            })
         }
         var group = "直播"
         var channels: [LiveChannel] = []
@@ -252,11 +260,32 @@ struct API {
                 logoMap[liveBaseName(ch.name)] = ch.logo
             }
         }
-        return channels.map { ch in
+        return mergeChannels(channels.map { ch in
             var ch = ch
             ch.logo = logoMap[liveBaseName(ch.name)] ?? derivedLogo(ch.name)
             return ch
+        })
+    }
+
+    /// 同组同台的「线路2/3/4…」合并成一行多源（播放时自动切/手动换源），
+    /// 列表不再一台占五行，台标和台名都看得清。
+    static func mergeChannels(_ channels: [LiveChannel]) -> [LiveChannel] {
+        var order: [String] = []
+        var map: [String: LiveChannel] = [:]
+        for ch in channels {
+            let base = liveBaseName(ch.name)
+            let key = ch.group + "|" + base
+            if var exist = map[key] {
+                for u in ch.urls where !exist.urls.contains(u) { exist.urls.append(u) }
+                if exist.logo.isEmpty { exist.logo = ch.logo }
+                map[key] = exist
+            } else {
+                order.append(key)
+                map[key] = LiveChannel(group: ch.group, name: base,
+                                       urls: ch.urls, logo: ch.logo)
+            }
         }
+        return order.compactMap { map[$0] }
     }
 
     static func parseM3U(_ text: String) -> [LiveChannel] {

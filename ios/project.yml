@@ -8,8 +8,8 @@ settings:
   base:
     SWIFT_VERSION: "5.9"
     TARGETED_DEVICE_FAMILY: "1,2"
-    MARKETING_VERSION: "1.9.0"
-    CURRENT_PROJECT_VERSION: "190"
+    MARKETING_VERSION: "2.0.0"
+    CURRENT_PROJECT_VERSION: "200"
     IPHONEOS_DEPLOYMENT_TARGET: "17.0"
 packages:
   # FFmpeg 内核（KSMEPlayer）解 MP2 等 AVPlayer 不支持的音频；钉 2.3.4（tools 5.9，云端 macos-15 可编）
@@ -34,6 +34,12 @@ targets:
       path: MyBox/Info.plist
       properties:
         CFBundleDisplayName: mybox
+        # 简体中文为开发语言：系统编辑菜单（剪切/复制/粘贴）等走中文，
+        # 不再是 Cut/Copy/Paste
+        CFBundleDevelopmentRegion: zh-Hans
+        CFBundleLocalizations:
+          - zh-Hans
+          - en
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen: {}

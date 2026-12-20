@@ -20,12 +20,36 @@ struct Site: Decodable, Identifiable, Hashable {
     var name: String
     var type: Int
     var api: String
+    /// TVBox 通用标记：searchable=0 不参与搜索，changeable=0 不进站点列表
+    /// （搜索专用站如「搜索|百度」、日期/配置等功能站靠它隐藏，MiraPlay 同理）。
+    /// 缺失视为 1（显示/可搜）。
+    var searchable: Int = 1
+    var changeable: Int = 1
     var id: String { key }
     /// 猫爪站：api 是本地 Node 引擎的 /spider/:key/:type 路径
     var isSpider: Bool { api.hasPrefix("/spider/") }
     /// 采集站 type 0/1 + 猫爪站（内嵌 Node 运行时跑爬虫脚本）可用；
     /// 其余 type 3 JAR 爬虫站仍不支持
     var supported: Bool { type == 0 || type == 1 || isSpider }
+    /// 配置中心站（登录夸克/百度等网盘 Cookie）：不进站点列表，单独入口保留
+    var isConfigCenter: Bool {
+        name.contains("配置") && (name.contains("中心") || key.lowercased().contains("config"))
+    }
+    /// 功能站不进站点列表：changeable=0，或名字一看就是搜索专用/日期标记
+    /// （个别源不给标记时兜底）。配置中心走单独入口，同样不在列表里。
+    var hiddenFromSiteList: Bool {
+        if changeable == 0 || isConfigCenter { return true }
+        let n = name.replacingOccurrences(of: " ", with: "")
+        if n.hasPrefix("搜索|") || n.hasPrefix("搜索┃") || n.hasPrefix("日期:") || n.hasPrefix("日期：") {
+            return true
+        }
+        return false
+    }
+    /// 参与聚合搜索：searchable=0 的不搜；配置中心/日期这类功能站也不搜
+    var canSearch: Bool {
+        searchable != 0 && !isConfigCenter
+            && !name.replacingOccurrences(of: " ", with: "").hasPrefix("日期")
+    }
     var cleanName: String {
         name.replacingOccurrences(of: "┃", with: " ").trimmingCharacters(in: .whitespaces)
     }
@@ -38,9 +62,11 @@ struct Site: Decodable, Identifiable, Hashable {
         }
         return s
     }
-    enum CodingKeys: String, CodingKey { case key, name, type, api }
-    init(key: String, name: String, type: Int, api: String) {
+    enum CodingKeys: String, CodingKey { case key, name, type, api, searchable, changeable }
+    init(key: String, name: String, type: Int, api: String,
+         searchable: Int = 1, changeable: Int = 1) {
         self.key = key; self.name = name; self.type = type; self.api = api
+        self.searchable = searchable; self.changeable = changeable
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -48,6 +74,14 @@ struct Site: Decodable, Identifiable, Hashable {
         name = (try? c.decode(String.self, forKey: .name)) ?? key
         type = (try? c.decode(Int.self, forKey: .type)) ?? 3
         api = (try? c.decode(String.self, forKey: .api)) ?? ""
+        // 标记可能是 0/1 数字，也可能是 true/false
+        func flag(_ k: CodingKeys) -> Int {
+            if let v = try? c.decode(Int.self, forKey: k) { return v }
+            if let b = try? c.decode(Bool.self, forKey: k) { return b ? 1 : 0 }
+            return 1
+        }
+        searchable = flag(.searchable)
+        changeable = flag(.changeable)
     }
 }
 

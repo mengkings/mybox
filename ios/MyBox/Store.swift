@@ -77,8 +77,8 @@ final class Store: ObservableObject {
         }
     }
 
-    /// 播放验通的采集站优先（百度/红牛/360/茅台/量子 m3u8 云端实测 200）
-    var supportedSites: [Site] {
+    /// 全部可用站（含隐藏的功能站），搜索/配置中心入口用
+    var allSupportedSites: [Site] {
         let pref = ["百度", "红牛", "360", "茅台", "量子"]
         return (config?.sites ?? []).filter { $0.supported }.sorted { a, b in
             let ia = pref.firstIndex { a.name.contains($0) } ?? 99
@@ -86,9 +86,23 @@ final class Store: ObservableObject {
             return ia < ib
         }
     }
+    /// 站点列表里显示的站：changeable=0 的功能站（搜索|百度/日期/配置中心）
+    /// 不进列表，与 MiraPlay 一致；播放验通的采集站优先。
+    var supportedSites: [Site] {
+        allSupportedSites.filter { !$0.hiddenFromSiteList }
+    }
+    /// 配置中心站（单独入口，登录夸克等网盘 Cookie 用）
+    var configCenterSite: Site? {
+        allSupportedSites.first { $0.isConfigCenter }
+    }
+    /// 能参与聚合搜索的站（searchable=0 与功能站除外，搜索专用站包含在内）
+    var searchableSites: [Site] {
+        allSupportedSites.filter { $0.canSearch }
+    }
     var unsupportedCount: Int { (config?.sites ?? []).filter { !$0.supported }.count }
     var currentSite: Site? {
-        supportedSites.first { $0.key == siteKey } ?? supportedSites.first
+        // 当前站可能是配置中心（单独入口进的），先在全部可用站里找
+        allSupportedSites.first { $0.key == siteKey } ?? supportedSites.first
     }
     var effectiveLiveURL: String {
         if !liveURL.isEmpty { return liveURL }
@@ -97,7 +111,7 @@ final class Store: ObservableObject {
 
     /// 参与搜索的站：筛选站源里关掉的不搜，按顺序最多 12 个
     var searchSites: [Site] {
-        Array(supportedSites.filter { !disabledSearchSites.contains($0.key) }.prefix(12))
+        Array(searchableSites.filter { !disabledSearchSites.contains($0.key) }.prefix(12))
     }
 
     func setSearchSite(_ key: String, enabled: Bool) {

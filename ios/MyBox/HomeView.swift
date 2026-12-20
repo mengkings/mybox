@@ -518,6 +518,33 @@ struct SitePickerView: View {
                 } header: {
                     Text("可用站点（采集站 + 猫爪站）")
                 }
+                // 配置中心不进站点列表（changeable=0 功能站），单独入口保留：
+                // 登录夸克/百度等网盘 Cookie 在这里，网盘线路播不了先来这登录。
+                if let center = store.configCenterSite {
+                    Section {
+                        Button {
+                            onPick(center)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "gearshape.2")
+                                    .foregroundColor(.miraBlue)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(center.cleanName).foregroundColor(.black)
+                                    Text("登录夸克/百度等网盘 Cookie")
+                                        .font(.caption).foregroundColor(.gray)
+                                }
+                                Spacer()
+                                if center.key == store.currentSite?.key {
+                                    Image(systemName: "checkmark")
+                                        .foregroundColor(.miraBlue)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    } header: {
+                        Text("网盘配置")
+                    }
+                }
                 if store.unsupportedCount > 0 {
                     Section {
                         Text("另有 \(store.unsupportedCount) 个站点 iOS 不支持（电视版可用）")

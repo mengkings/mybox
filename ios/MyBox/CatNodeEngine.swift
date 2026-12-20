@@ -2,12 +2,17 @@ import Foundation
 import CryptoKit
 import NodeMobile
 
-/// 猫爪（CatVod）JS 源引擎：内嵌 Node.js 运行时（NodeMobile）跑源脚本，
-/// 脚本在本机 127.0.0.1:9988 起 HTTP 服务，App 再按 CatVod 协议调
-/// /config 与 /spider/:key/:type/{home,category,search,detail,play}。
-/// 注意：node_start 一个进程只能跑一次，换另一个猫爪源需重启 App。
+/// 猫爪（CatVod）JS 源引擎：内嵌 Node.js 运行时（NodeMobile）跑源脚本。
 ///
-/// 1.5.0 闪退防护（1.4.0 输入猫爪源即闪退）：
+/// 2.0.0 直接换源（不退 App）：node_start 一个进程只能跑一次，旧版换猫爪源
+/// 必须退出重开。现在 bootstrap 是监督代理：它占 9988 对外转发，源服务在
+/// 后端端口（CatPaw 系源从 9988 起自动找空闲端口，9988 被占就顺延）；
+/// 换源时 Swift 把新脚本下载好，POST /__mybox/switch 让监督层在同进程里
+/// require 新源、等它 health 通、代理切过去、再 stop 旧源。切失败旧源
+/// 不受影响。源若写死 9988 不肯让端口，首次启动会回落直连模式（源自己
+/// 占 9988），那种源换源仍需重启，界面会明说。
+///
+/// 1.5.0 闪退防护保留：
 /// - 拦截 process.exit：源脚本报错调 exit 会直接退掉整个 App，看起来像闪退。
 /// - chdir 到可写目录 + HOME/TMPDIR 环境：默认 cwd 是沙盒根，脚本写缓存
 ///   失败同样可能 exit/抛错。
@@ -24,13 +29,13 @@ final class CatNodeEngine {
     private var starting: Task<Void, Error>?
 
     enum EngineError: LocalizedError {
-        case switchSourceNeedsRestart
+        case switchFailed(String)
         case downloadFailed(String)
         case startTimeout
         var errorDescription: String? {
             switch self {
-            case .switchSourceNeedsRestart:
-                return "已在运行另一个猫爪源，切换猫爪源需先退出重开 App"
+            case .switchFailed(let m):
+                return "换源失败，旧源还在运行：\(m)。可从历史记录点回旧源，或退出重开 App 再换"
             case .downloadFailed(let m):
                 return "猫爪源下载失败：\(m)"
             case .startTimeout:
@@ -104,6 +109,13 @@ final class CatNodeEngine {
         return path.hasSuffix(".js.md5") || path.hasSuffix(".js")
     }
 
+    /// 每个源一个脚本文件（换源时不覆盖正在跑的旧脚本）
+    private static func scriptFileName(for sourceURL: String) -> String {
+        let digest = Insecure.MD5.hash(data: Data(sourceURL.utf8))
+            .map { String(format: "%02x", $0) }.joined()
+        return "index-\(digest.prefix(16)).js"
+    }
+
     func ensureStarted(sourceURL: String,
                        onPhase: @MainActor @escaping (String) -> Void = { _ in }) async throws {
         lock.lock()
@@ -113,11 +125,19 @@ final class CatNodeEngine {
                 if await Self.healthOK() { return }
                 throw EngineError.startTimeout
             }
-            throw EngineError.switchSourceNeedsRestart
+            // 已有源在跑：同进程热换，不退 App
+            try await switchSource(to: sourceURL, onPhase: onPhase)
+            lock.lock(); startedSource = sourceURL; lock.unlock()
+            return
         }
         if let task = starting {
             lock.unlock()
             try await task.value
+            // 并发首启的是别的源时，再热换到目标源
+            lock.lock(); let started = startedSource; lock.unlock()
+            if let started, started != sourceURL {
+                try await ensureStarted(sourceURL: sourceURL, onPhase: onPhase)
+            }
             return
         }
         let task = Task { try await self.boot(sourceURL: sourceURL, onPhase: onPhase) }
@@ -132,18 +152,17 @@ final class CatNodeEngine {
         }
     }
 
-    private func boot(sourceURL: String,
-                      onPhase: @MainActor @escaping (String) -> Void) async throws {
-        Self.installCrashHandlers()
-        Self.log("=== 引擎启动 source=\(sourceURL)")
+    /// 下载/校验脚本到本地（MD5 一致跳过下载），返回脚本文件名
+    private func prepareScript(sourceURL: String,
+                               onPhase: @MainActor @escaping (String) -> Void) async throws -> String {
         let fm = FileManager.default
         let dir = Self.workDir
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        let scriptFile = dir.appendingPathComponent("index.js")
+        let fileName = Self.scriptFileName(for: sourceURL)
+        let scriptFile = dir.appendingPathComponent(fileName)
 
         var scriptURL = sourceURL.trimmingCharacters(in: .whitespaces)
         let isMD5 = scriptURL.lowercased().hasSuffix(".md5")
-        // 猫爪源先对比 MD5：本地缓存脚本与远端校验值一致就不重复下载
         var cacheFresh = false
         if isMD5 {
             await onPhase("正在对比 MD5")
@@ -160,7 +179,7 @@ final class CatNodeEngine {
         }
         if cacheFresh {
             await onPhase("文件已是最新，正在启动引擎")
-            Self.log("脚本缓存未变，跳过下载")
+            Self.log("脚本缓存未变，跳过下载 \(fileName)")
         } else {
             await onPhase("正在下载文件")
             let data: Data
@@ -171,10 +190,56 @@ final class CatNodeEngine {
                 throw EngineError.downloadFailed(error.localizedDescription)
             }
             guard data.count > 100 else { throw EngineError.downloadFailed("脚本为空") }
-            Self.log("脚本下载成功 \(data.count) 字节")
+            Self.log("脚本下载成功 \(data.count) 字节 -> \(fileName)")
             try data.write(to: scriptFile)
-            await onPhase("正在启动引擎")
         }
+        return fileName
+    }
+
+    /// 热换源：脚本备好后通知监督层同进程加载新源并切代理
+    private func switchSource(to sourceURL: String,
+                              onPhase: @MainActor @escaping (String) -> Void) async throws {
+        Self.log("=== 热换源 -> \(sourceURL)")
+        let fileName = try await prepareScript(sourceURL: sourceURL, onPhase: onPhase)
+        await onPhase("正在切换源")
+        guard let url = URL(string: "\(Self.baseURL)/__mybox/switch") else {
+            throw EngineError.switchFailed("监督层地址不正确")
+        }
+        var req = URLRequest(url: url, timeoutInterval: 150)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: ["file": fileName])
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            let text = String(data: data, encoding: .utf8) ?? ""
+            Self.log("switch 响应 HTTP \(code) \(text.prefix(200))")
+            guard code == 200 else {
+                throw EngineError.switchFailed(String(text.prefix(160)))
+            }
+        } catch let e as EngineError {
+            throw e
+        } catch {
+            // 监督层不在（直连模式的源写死了 9988）：只能重启
+            throw EngineError.switchFailed("当前源不支持热切换（\(error.localizedDescription)）")
+        }
+        // 代理切完再确认一遍 health
+        for _ in 0..<40 {
+            if await Self.healthOK() { return }
+            try await Task.sleep(nanoseconds: 500_000_000)
+        }
+        throw EngineError.switchFailed("新源 health 未通，详情见设置「引擎日志」")
+    }
+
+    private func boot(sourceURL: String,
+                      onPhase: @MainActor @escaping (String) -> Void) async throws {
+        Self.installCrashHandlers()
+        Self.log("=== 引擎启动 source=\(sourceURL)")
+        let fm = FileManager.default
+        let dir = Self.workDir
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let fileName = try await prepareScript(sourceURL: sourceURL, onPhase: onPhase)
+        await onPhase("正在启动引擎")
         let bootstrap = dir.appendingPathComponent("bootstrap.js")
         try Self.bootstrapJS.write(to: bootstrap, atomically: true, encoding: .utf8)
 
@@ -191,29 +256,30 @@ final class CatNodeEngine {
         freopen(logPath, "a", stderr)
         setvbuf(stdout, nil, _IONBF, 0)
         setvbuf(stderr, nil, _IONBF, 0)
-        Self.log("node_start 线程启动")
+        Self.log("node_start 线程启动，初始脚本 \(fileName)")
 
         let thread = Thread {
             var args: [UnsafeMutablePointer<CChar>?] = [
                 strdup("node"),
                 strdup(bootstrap.path),
+                strdup(fileName),
                 nil,
             ]
-            let rc = node_start(2, &args)
+            let rc = node_start(3, &args)
             CatNodeEngine.log("node_start 返回 rc=\(rc)")
         }
         thread.stackSize = 16 * 1024 * 1024
         thread.name = "catvod-node"
         thread.start()
 
-        for i in 0..<180 {
+        for i in 0..<240 {
             if await Self.healthOK() {
                 Self.log("健康检查通过，引擎就绪（约 \(Double(i) * 0.5) 秒）")
                 return
             }
             try await Task.sleep(nanoseconds: 500_000_000)
         }
-        Self.log("启动超时 90 秒，health 未通")
+        Self.log("启动超时 120 秒，health 未通")
         throw EngineError.startTimeout
     }
 
@@ -226,14 +292,16 @@ final class CatNodeEngine {
         return String(data: data, encoding: .utf8)?.contains("ok") == true
     }
 
-    /// 引导脚本：拦截 process.exit（防脚本退掉整个 App）、定 cwd/端口、
-    /// 兼容引导壳（下载真身 bundle 再 require）。
+    /// 监督层引导脚本：占 9988 做代理 + /__mybox/switch 热换源。
+    /// 源服务在后端端口（CatPaw 系从 9988 起自动顺延找空闲端口）；
+    /// 换源同进程 require 新脚本、health 通后切代理、stop 旧源。
+    /// 首次加载失败（源写死 9988）回落直连：关代理让源自己占 9988。
     private static let bootstrapJS = """
     'use strict';
     const fs = require('fs');
     const path = require('path');
+    const http = require('http');
     try { process.chdir(__dirname); } catch (e) {}
-    process.env.PORT = '\(port)';
     process.env.HOST = '127.0.0.1';
     process.env.CATPAW_CACHE_DIR = __dirname;
     process.env.HOME = __dirname;
@@ -245,26 +313,205 @@ final class CatNodeEngine {
       console.log('[catvod] uncaught', e && e.stack || e));
     process.on('unhandledRejection', (e) =>
       console.log('[catvod] rejection', e && e.stack || e));
-    console.log('[catvod] bootstrap cwd=' + process.cwd());
+    const PROXY_PORT = 9988;
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    function log() { console.log('[catvod]', ...arguments); }
+    log('supervisor cwd=' + process.cwd());
+
+    // 引导壳下载真身 bundle（real-*.cjs）时，真身靠 argv[1] 以 index.js
+    // 结尾自启；加载真身前把 argv 指回去并清禁用标记（1.4.0 起的兼容）。
     const Module = require('module');
     const origLoad = Module._load;
     Module._load = function (request, parent, isMain) {
       if (/real-[0-9a-f]+\\.cjs$/i.test(String(request))) {
         process.argv[1] = path.join(__dirname, 'index.js');
         delete process.env.CATVOD_DISABLE_AUTOSTART;
-        console.log('[catvod] 加载真身 ' + request);
+        log('加载真身 ' + request);
       }
       return origLoad.apply(this, arguments);
     };
-    try {
-      const m = require('./index.js');
-      console.log('[catvod] index.js 已加载 exports=' + Object.keys(m || {}).join(','));
-      if (m && typeof m.start === 'function') {
-        Promise.resolve(m.start()).catch((e) =>
-          console.log('[catvod] start settled:', e && e.message));
+
+    let backendPort = 0;
+    let current = null; // {file, mod, port}
+    let switching = null;
+
+    function clearCache() {
+      for (const k of Object.keys(require.cache)) {
+        if (k.startsWith(__dirname) && !k.endsWith('bootstrap.js')) {
+          delete require.cache[k];
+        }
       }
-    } catch (e) {
-      console.log('[catvod] require failed:', e && e.stack || e);
     }
+    function health(port) {
+      return new Promise((resolve) => {
+        const r = http.get({ host: '127.0.0.1', port, path: '/health', timeout: 1500 },
+          (resp) => {
+            let d = '';
+            resp.on('data', (c) => { d += c; });
+            resp.on('end', () => resolve(resp.statusCode === 200 && d.includes('ok')));
+          });
+        r.on('error', () => resolve(false));
+        r.on('timeout', () => { r.destroy(); resolve(false); });
+      });
+    }
+    async function waitHealth(port, exclude, ms) {
+      const t0 = Date.now();
+      while (Date.now() - t0 < ms) {
+        if (port) {
+          if (await health(port)) return port;
+        } else {
+          for (let p = PROXY_PORT + 1; p <= PROXY_PORT + 80; p++) {
+            if (p === exclude) continue;
+            if (await health(p)) return p;
+          }
+        }
+        await sleep(400);
+      }
+      return 0;
+    }
+    function extractPort(ret) {
+      if (!ret) return 0;
+      if (typeof ret === 'number') return ret;
+      if (typeof ret === 'object') {
+        if (ret.port) return +ret.port;
+        if (ret.address && ret.address.port) return ret.address.port;
+        const srv = ret.server || ret;
+        if (srv && typeof srv.address === 'function') {
+          try { const a = srv.address(); if (a && a.port) return a.port; } catch (e) {}
+        }
+      }
+      return 0;
+    }
+    async function loadSource(file) {
+      log('loadSource ' + file);
+      clearCache();
+      // 先不让引导壳自启（argv 指回 bootstrap），由我们显式调 start()
+      process.argv[1] = path.join(__dirname, 'bootstrap.js');
+      process.env.PORT = String(PROXY_PORT);
+      let m = require(path.join(__dirname, file));
+      log(file + ' exports=' + Object.keys(m || {}).join(','));
+      if (!m || typeof m.start !== 'function') {
+        // 无 start 导出的源靠 require 副作用自启：清缓存、argv 指回 index.js 重载
+        clearCache();
+        process.argv[1] = path.join(__dirname, 'index.js');
+        delete process.env.CATVOD_DISABLE_AUTOSTART;
+        m = require(path.join(__dirname, file));
+      } else {
+        const ret = await Promise.race([
+          Promise.resolve(m.start()),
+          sleep(90000).then(() => { throw new Error('start 超时'); }),
+        ]);
+        const p = extractPort(ret);
+        log('start 返回 port=' + p);
+        if (p && p !== PROXY_PORT) {
+          const ok = await waitHealth(p, 0, 30000);
+          if (ok) return { file, mod: m, port: ok };
+        }
+      }
+      const port = await waitHealth(0, backendPort, 60000);
+      if (!port) throw new Error('源服务未就绪（health 不通）');
+      return { file, mod: m, port };
+    }
+    async function switchTo(file) {
+      if (current && current.file === file && await health(current.port)) return current;
+      const prev = current;
+      const next = await loadSource(file); // 失败抛错，prev 仍在跑、代理未切
+      backendPort = next.port;
+      current = next;
+      log('已切换到 ' + file + ' backend=' + next.port);
+      if (prev && prev.mod && typeof prev.mod.stop === 'function') {
+        try { await prev.mod.stop(); log('旧源已 stop'); }
+        catch (e) { log('旧源 stop 失败 ' + (e && e.message)); }
+      }
+      return next;
+    }
+    function sendJSON(res, code, obj) {
+      const body = JSON.stringify(obj);
+      res.writeHead(code, { 'content-type': 'application/json' });
+      res.end(body);
+    }
+    const proxy = http.createServer((req, res) => {
+      if (req.url === '/__mybox/status') {
+        return sendJSON(res, 200, { ok: true, file: current && current.file, backendPort });
+      }
+      if (req.url === '/__mybox/switch' && req.method === 'POST') {
+        let body = '';
+        req.on('data', (c) => { body += c; });
+        req.on('end', async () => {
+          try {
+            const file = JSON.parse(body || '{}').file;
+            if (!file || !/^[\\w.-]+\\.js$/.test(file)) throw new Error('脚本文件名不正确');
+            if (!switching) {
+              switching = switchTo(file).finally(() => { switching = null; });
+            }
+            const next = await switching;
+            sendJSON(res, 200, { ok: true, file: next.file, backendPort: next.port });
+          } catch (e) {
+            log('switch 失败 ' + (e && e.stack || e));
+            sendJSON(res, 500, { ok: false, error: String(e && e.message || e) });
+          }
+        });
+        return;
+      }
+      if (!backendPort) return sendJSON(res, 502, { error: '引擎启动中' });
+      const port = backendPort;
+      const headers = Object.assign({}, req.headers, { host: '127.0.0.1:' + port });
+      const up = http.request(
+        { host: '127.0.0.1', port, path: req.url, method: req.method, headers },
+        (upRes) => {
+          const ct = String(upRes.headers['content-type'] || '');
+          const outHeaders = Object.assign({}, upRes.headers);
+          if (outHeaders.location) {
+            outHeaders.location = String(outHeaders.location)
+              .split('127.0.0.1:' + port).join('127.0.0.1:' + PROXY_PORT)
+              .split('localhost:' + port).join('127.0.0.1:' + PROXY_PORT);
+          }
+          if (/json|text|html|javascript/.test(ct)) {
+            // 文本响应里源写死的后端端口地址改回 9988（如配置中心 website 链接）
+            const chunks = [];
+            upRes.on('data', (c) => chunks.push(c));
+            upRes.on('end', () => {
+              let text = Buffer.concat(chunks).toString('utf8');
+              text = text.split('127.0.0.1:' + port).join('127.0.0.1:' + PROXY_PORT)
+                         .split('localhost:' + port).join('127.0.0.1:' + PROXY_PORT);
+              delete outHeaders['content-length'];
+              delete outHeaders['content-encoding'];
+              res.writeHead(upRes.statusCode || 502, outHeaders);
+              res.end(text);
+            });
+          } else {
+            res.writeHead(upRes.statusCode || 502, outHeaders);
+            upRes.pipe(res);
+          }
+        });
+      up.on('error', (e) => {
+        if (!res.headersSent) sendJSON(res, 502, { error: '后端连接失败 ' + e.message });
+        else res.destroy();
+      });
+      req.pipe(up);
+    });
+    proxy.on('error', (e) => log('proxy error ' + e.message));
+    proxy.listen(PROXY_PORT, '127.0.0.1', () => log('supervisor proxy on ' + PROXY_PORT));
+
+    const initFile = process.argv[2] || 'index.js';
+    switching = switchTo(initFile)
+      .catch(async (e) => {
+        // 回落直连：源写死 9988 不让端口时，关代理让源自己占 9988。
+        // 这种源之后换源需重启 App（监督层已关），Swift 侧会明说。
+        log('监督模式启动失败，回落直连 ' + (e && e.message));
+        backendPort = 0;
+        current = null;
+        await new Promise((r) => proxy.close(r));
+        clearCache();
+        process.argv[1] = path.join(__dirname, 'index.js');
+        delete process.env.CATVOD_DISABLE_AUTOSTART;
+        process.env.PORT = String(PROXY_PORT);
+        const m = require(path.join(__dirname, initFile));
+        if (m && typeof m.start === 'function') {
+          Promise.resolve(m.start()).catch((err) =>
+            log('直连 start settled: ' + (err && err.message)));
+        }
+      })
+      .finally(() => { switching = null; });
     """
 }
