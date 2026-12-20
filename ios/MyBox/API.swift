@@ -24,13 +24,17 @@ struct API {
         return data
     }
 
-    static func loadConfig(_ urlString: String) async throws -> TVBoxConfig {
+    static func loadConfig(_ urlString: String,
+                           onPhase: @MainActor @escaping (String) -> Void = { _ in })
+        async throws -> TVBoxConfig {
         // 猫爪源（index.js.md5 / index.js）：起内嵌 Node 引擎跑脚本，
         // 再从本地服务 /config 拿站点表
         if CatNodeEngine.isCatSource(urlString) {
-            try await CatNodeEngine.shared.ensureStarted(sourceURL: urlString)
+            try await CatNodeEngine.shared.ensureStarted(sourceURL: urlString, onPhase: onPhase)
+            await onPhase("正在加载站点")
             return try await loadCatConfig()
         }
+        await onPhase("正在下载文件")
         let data = try await fetchData(urlString)
         // 配置里可能带 // 注释，粗清理
         if let cfg = try? JSONDecoder().decode(TVBoxConfig.self, from: data) { return cfg }

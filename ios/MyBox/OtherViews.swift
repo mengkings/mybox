@@ -190,6 +190,7 @@ struct SearchView: View {
     @State private var searchedSiteCount = 0
     /// nil = 全部
     @State private var selectedSiteKey: String? = nil
+    @State private var showSiteFilter = false
     @FocusState private var fieldFocused: Bool
 
     init(initialKeyword: String = "") {
@@ -221,14 +222,18 @@ struct SearchView: View {
                 if searching && results.isEmpty {
                     VStack(spacing: 12) {
                         ProgressView()
-                        Text("正在搜 \(min(store.supportedSites.count, 12)) 个站点…")
+                        Text("正在搜 \(store.searchSites.count) 个站点…")
                             .font(.subheadline).foregroundColor(.gray)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if results.isEmpty {
-                    Text(searched ? "没搜到，换个片名试试" : "搜全部站点（采集站 + 猫爪站）")
-                        .foregroundColor(.gray)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if searched {
+                        Text("没搜到，换个片名试试")
+                            .foregroundColor(.gray)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        historySection
+                    }
                 } else {
                     HStack(alignment: .top, spacing: 0) {
                         siteSidebar
@@ -239,6 +244,9 @@ struct SearchView: View {
             }
             .background(Color.white)
             .toolbar(.hidden, for: .navigationBar)
+            .sheet(isPresented: $showSiteFilter) {
+                SearchSiteFilterView()
+            }
             .onAppear {
                 if !keyword.trimmingCharacters(in: .whitespaces).isEmpty, !searched {
                     Task { await search() }
@@ -287,9 +295,67 @@ struct SearchView: View {
             .font(.subheadline.weight(.semibold))
             .foregroundColor(.miraBlue)
             .buttonStyle(.plain)
+            Button {
+                fieldFocused = false
+                showSiteFilter = true
+            } label: {
+                Image(systemName: "line.3.horizontal.decrease.circle")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundColor(.black)
+                    .frame(width: 34, height: 34)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("筛选站源")
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
+    }
+
+
+    /// 搜索历史胶囊（MiraPlay 风）：点胶囊直接搜，右上角垃圾桶清空
+    private var historySection: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    Text("搜索历史")
+                        .font(.headline).foregroundColor(.black)
+                    Spacer()
+                    if !store.searchHistory.isEmpty {
+                        Button {
+                            store.clearSearchHistory()
+                        } label: {
+                            Image(systemName: "trash").foregroundColor(.gray)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("清空搜索历史")
+                    }
+                }
+                if store.searchHistory.isEmpty {
+                    Text("搜全部站点（采集站 + 猫爪站），右上角可筛选站源")
+                        .font(.subheadline).foregroundColor(.gray)
+                } else {
+                    FlowLayout(spacing: 10) {
+                        ForEach(store.searchHistory, id: \.self) { item in
+                            Button {
+                                keyword = item
+                                fieldFocused = false
+                                Task { await search() }
+                            } label: {
+                                Text(item)
+                                    .font(.subheadline).foregroundColor(.black)
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 14).padding(.vertical, 8)
+                                    .background(Color.black.opacity(0.05), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var siteSidebar: some View {
@@ -375,7 +441,8 @@ struct SearchView: View {
         searched = true
         results = []
         selectedSiteKey = nil
-        let sites = Array(store.supportedSites.prefix(12))
+        store.addSearchHistory(kw)
+        let sites = store.searchSites
         searchedSiteCount = sites.count
         await withTaskGroup(of: [(Site, Vod)].self) { group in
             for site in sites {
@@ -876,6 +943,156 @@ struct EngineLogView: View {
                     .textSelection(.enabled)
             }
             .navigationTitle("引擎日志")
+        }
+    }
+}
+
+// MARK: - 推送（首页纸飞机）：输链接直接解析播放
+
+/// MiraPlay 风推送弹窗：推送链接 + 名称（非必填）+ 提交。
+/// m3u8/mp4 等直链直接播；分享页/网页链接走云转换 /parse 提取，
+/// 原链接作第二候选，播放失败自动切换。
+struct PushView: View {
+    @EnvironmentObject var store: Store
+    @Environment(\.dismiss) private var dismiss
+    @State private var link = ""
+    @State private var name = ""
+    @State private var playing: PlayingItem?
+    @State private var error: String?
+    @FocusState private var linkFocused: Bool
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 18) {
+                Text("推送")
+                    .font(.system(size: 32, weight: .heavy)).foregroundColor(.black)
+                VStack(spacing: 0) {
+                    TextField("请输入推送链接", text: $link)
+                        .autocapitalization(.none).keyboardType(.URL)
+                        .focused($linkFocused)
+                        .foregroundColor(.black)
+                        .padding(.vertical, 14)
+                    Divider()
+                    TextField("名称（非必填）", text: $name)
+                        .foregroundColor(.black)
+                        .padding(.vertical, 14)
+                    Divider()
+                    HStack {
+                        Button("提交") { submit() }
+                            .font(.body.weight(.semibold))
+                            .foregroundColor(link.trimmingCharacters(in: .whitespaces).isEmpty
+                                             ? .gray : .miraBlue)
+                            .disabled(link.trimmingCharacters(in: .whitespaces).isEmpty)
+                        Spacer()
+                    }
+                    .padding(.vertical, 14)
+                }
+                .padding(.horizontal, 16)
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 18))
+                if let error {
+                    Text(error).font(.footnote).foregroundColor(.red)
+                }
+                Text("支持 m3u8 / mp4 直链直接播放，分享页链接自动解析。")
+                    .font(.footnote).foregroundColor(.gray)
+                Spacer()
+            }
+            .padding(20)
+            .background(Color.miraBackground)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+            .onAppear { linkFocused = true }
+            .fullScreenCover(item: $playing) { item in
+                PlayerScreen(item: item) { playing = nil }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func submit() {
+        let url = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard url.hasPrefix("http://") || url.hasPrefix("https://") else {
+            error = "链接不正确，要以 http:// 或 https:// 开头（磁力链接不支持）"
+            return
+        }
+        error = nil
+        let title = name.trimmingCharacters(in: .whitespaces)
+        let lower = url.lowercased()
+        let direct = [".m3u8", ".mp4", ".mov", ".flv", ".ts", ".mkv", ".webm"]
+            .contains { lower.contains($0) }
+        let candidates: [(label: String, url: String)]
+        if direct {
+            candidates = [(label: "推送直链", url: url)]
+        } else {
+            // 分享页走云转换 /parse；当前源就是转换服务时用它的域名，
+            // 否则用自有转换服务。原链接垫底作第二候选。
+            var origin = "https://mybox-converter.mengweiyydsvvip.workers.dev"
+            if let u = URL(string: store.configURL), let scheme = u.scheme,
+               let host = u.host, host.contains("workers.dev") {
+                origin = "\(scheme)://\(host)"
+            }
+            let enc = url.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? url
+            candidates = [(label: "云解析", url: "\(origin)/parse?url=\(enc)"),
+                          (label: "原链接", url: url)]
+        }
+        playing = PlayingItem(title: title.isEmpty ? "推送" : title, candidates: candidates)
+    }
+}
+
+// MARK: - 筛选站源（搜索页右上角）：每站开关，关掉的不参与搜索
+
+struct SearchSiteFilterView: View {
+    @EnvironmentObject var store: Store
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(store.supportedSites) { site in
+                        Toggle(isOn: Binding(
+                            get: { !store.disabledSearchSites.contains(site.key) },
+                            set: { store.setSearchSite(site.key, enabled: $0) }
+                        )) {
+                            Text(site.cleanName).foregroundColor(.black)
+                        }
+                        .tint(.miraBlue)
+                    }
+                } footer: {
+                    Text("关掉的站不参与搜索。开启的站按顺序最多搜 12 个。")
+                }
+            }
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background(Color.miraBackground)
+            .navigationTitle("筛选站源")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .bold)).foregroundColor(.black)
+                            .frame(width: 32, height: 32)
+                            .background(Color.black.opacity(0.06), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 14, weight: .bold)).foregroundColor(.black)
+                            .frame(width: 32, height: 32)
+                            .background(Color.black.opacity(0.06), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
         }
     }
 }

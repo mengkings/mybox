@@ -17,6 +17,12 @@ final class Store: ObservableObject {
     @Published var config: TVBoxConfig?
     @Published var loadingConfig = false
     @Published var configError: String?
+    /// 启动页状态文字（正在对比 MD5 / 正在下载文件…），加载源时实时更新
+    @Published var loadPhase: String = ""
+    /// 搜索历史（胶囊展示，可清空）
+    @Published var searchHistory: [String] = []
+    /// 搜索时关掉的站 key（筛选站源开关，持久化）
+    @Published var disabledSearchSites: Set<String> = []
     @Published var favorites: [SavedItem] = []
     @Published var history: [SavedItem] = []
     @Published var sourceHistory: [SavedSource] = []
@@ -28,6 +34,8 @@ final class Store: ObservableObject {
            let items = try? JSONDecoder().decode([SavedSource].self, from: data) {
             sourceHistory = items
         }
+        searchHistory = UserDefaults.standard.stringArray(forKey: "searchHistory") ?? []
+        disabledSearchSites = Set(UserDefaults.standard.stringArray(forKey: "disabledSearchSites") ?? [])
         // 老版本已填的当前源补进历史，不丢
         if !configURL.isEmpty, !sourceHistory.contains(where: { $0.url == configURL }) {
             sourceHistory.insert(SavedSource(name: Self.guessName(configURL), url: configURL), at: 0)
@@ -87,12 +95,39 @@ final class Store: ObservableObject {
         return config?.lives.first?.url ?? ""
     }
 
+    /// 参与搜索的站：筛选站源里关掉的不搜，按顺序最多 12 个
+    var searchSites: [Site] {
+        Array(supportedSites.filter { !disabledSearchSites.contains($0.key) }.prefix(12))
+    }
+
+    func setSearchSite(_ key: String, enabled: Bool) {
+        if enabled { disabledSearchSites.remove(key) } else { disabledSearchSites.insert(key) }
+        UserDefaults.standard.set(Array(disabledSearchSites), forKey: "disabledSearchSites")
+    }
+
+    func addSearchHistory(_ keyword: String) {
+        let kw = keyword.trimmingCharacters(in: .whitespaces)
+        guard !kw.isEmpty else { return }
+        searchHistory.removeAll { $0 == kw }
+        searchHistory.insert(kw, at: 0)
+        if searchHistory.count > 30 { searchHistory = Array(searchHistory.prefix(30)) }
+        UserDefaults.standard.set(searchHistory, forKey: "searchHistory")
+    }
+
+    func clearSearchHistory() {
+        searchHistory = []
+        UserDefaults.standard.removeObject(forKey: "searchHistory")
+    }
+
     func loadConfig() async {
         guard !configURL.isEmpty else { return }
         loadingConfig = true
         configError = nil
+        loadPhase = CatNodeEngine.isCatSource(configURL) ? "正在对比 MD5" : "正在下载文件"
         do {
-            config = try await API.loadConfig(configURL)
+            config = try await API.loadConfig(configURL) { [weak self] phase in
+                self?.loadPhase = phase
+            }
             // 一次性迁移：旧默认站（电影天堂/天涯，CDN 常拦截）换到验通的百度采集
             if !UserDefaults.standard.bool(forKey: "playFixV2") {
                 UserDefaults.standard.set(true, forKey: "playFixV2")

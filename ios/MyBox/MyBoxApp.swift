@@ -23,7 +23,13 @@ struct MyBoxApp: App {
 /// MiraPlay 风悬浮毛玻璃底栏：发现 / 直播 / 追剧 / 设置，
 /// 选中蓝字 + 浅灰胶囊底。搜索不占底栏，从首页顶部以 sheet 打开。
 struct RootView: View {
+    @EnvironmentObject var store: Store
     @State private var tab = 0
+    @State private var showResetSource = false
+    /// 有源但配置还没加载出来（加载中或失败）时盖启动页
+    private var showSplash: Bool {
+        !store.configURL.isEmpty && store.config == nil
+    }
     private let tabs: [(title: String, icon: String)] = [
         ("发现", "play.rectangle.fill"),
         ("直播", "tv"),
@@ -41,8 +47,16 @@ struct RootView: View {
                 MineView().opacity(tab == 3 ? 1 : 0).allowsHitTesting(tab == 3)
             }
             floatingBar
+            if showSplash {
+                SplashView(onResetSource: { showResetSource = true })
+                    .transition(.opacity)
+            }
         }
         .background(Color.miraBackground)
+        .animation(.easeInOut(duration: 0.3), value: showSplash)
+        .sheet(isPresented: $showResetSource) {
+            SourceSettingsView()
+        }
     }
 
     private var floatingBar: some View {
@@ -69,5 +83,76 @@ struct RootView: View {
         .shadow(color: .black.opacity(0.14), radius: 18, y: 6)
         .padding(.horizontal, 18)
         .padding(.bottom, 6)
+    }
+}
+
+/// 启动页（MiraPlay 风）：白底居中 mybox 图标，加载源时显示状态文字
+/// （正在对比 MD5 / 正在下载文件…）；失败显示「源加载失败」+
+/// 重新加载 / 重设源地址按钮。
+struct SplashView: View {
+    @EnvironmentObject var store: Store
+    var onResetSource: () -> Void
+
+    var body: some View {
+        ZStack {
+            Color.white.ignoresSafeArea()
+            VStack(spacing: 26) {
+                Spacer()
+                // 与 App 图标一致：深色圆角方块 + 红色播放三角
+                ZStack {
+                    RoundedRectangle(cornerRadius: 34)
+                        .fill(Color(red: 0.11, green: 0.11, blue: 0.14))
+                        .frame(width: 148, height: 148)
+                        .shadow(color: .black.opacity(0.16), radius: 20, y: 8)
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 62, weight: .bold))
+                        .foregroundColor(Color(red: 0.90, green: 0.04, blue: 0.08))
+                        .offset(x: 6)
+                }
+                Text("mybox")
+                    .font(.system(size: 30, weight: .heavy))
+                    .foregroundColor(.black)
+                Spacer()
+                if let error = store.configError, !store.loadingConfig {
+                    VStack(spacing: 12) {
+                        Text("源加载失败")
+                            .font(.title3.weight(.bold)).foregroundColor(.black)
+                        Text("请检查网络或视频源地址")
+                            .font(.subheadline).foregroundColor(.gray)
+                        Text(error)
+                            .font(.footnote).foregroundColor(.red)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(3)
+                            .padding(.horizontal, 32)
+                        HStack(spacing: 14) {
+                            Button("重新加载") {
+                                Task { await store.loadConfig() }
+                            }
+                            Button("重设源地址") { onResetSource() }
+                        }
+                        .font(.body.weight(.semibold))
+                        .foregroundColor(.white)
+                        .buttonStyle(SplashButtonStyle())
+                        .padding(.top, 8)
+                    }
+                } else {
+                    VStack(spacing: 12) {
+                        ProgressView()
+                        Text(store.loadPhase.isEmpty ? "正在加载" : store.loadPhase)
+                            .font(.subheadline).foregroundColor(.gray)
+                    }
+                }
+                Spacer().frame(height: 90)
+            }
+        }
+    }
+}
+
+private struct SplashButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .padding(.horizontal, 26).padding(.vertical, 13)
+            .background(Color(red: 0.92, green: 0.42, blue: 0.37), in: Capsule())
+            .opacity(configuration.isPressed ? 0.75 : 1)
     }
 }

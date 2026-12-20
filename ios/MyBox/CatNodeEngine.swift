@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import NodeMobile
 
 /// 猫爪（CatVod）JS 源引擎：内嵌 Node.js 运行时（NodeMobile）跑源脚本，
@@ -83,6 +84,19 @@ final class CatNodeEngine {
         signal(SIGPIPE, SIG_IGN)
     }
 
+    /// 从 index.js.md5 文本里取第一个 32 位十六进制校验值
+    static func firstMD5(in text: String) -> String? {
+        let lower = text.lowercased()
+        var run = ""
+        for ch in lower {
+            if ch.isHexDigit { run.append(ch) } else {
+                if run.count == 32 { return run }
+                run = ""
+            }
+        }
+        return run.count == 32 ? run : nil
+    }
+
     /// 地址是猫爪源：index.js.md5（校验文件，同目录 index.js 为脚本）或直填 index.js
     static func isCatSource(_ urlString: String) -> Bool {
         let u = urlString.trimmingCharacters(in: .whitespaces).lowercased()
@@ -90,7 +104,8 @@ final class CatNodeEngine {
         return path.hasSuffix(".js.md5") || path.hasSuffix(".js")
     }
 
-    func ensureStarted(sourceURL: String) async throws {
+    func ensureStarted(sourceURL: String,
+                       onPhase: @MainActor @escaping (String) -> Void = { _ in }) async throws {
         lock.lock()
         if let started = startedSource {
             lock.unlock()
@@ -105,7 +120,7 @@ final class CatNodeEngine {
             try await task.value
             return
         }
-        let task = Task { try await self.boot(sourceURL: sourceURL) }
+        let task = Task { try await self.boot(sourceURL: sourceURL, onPhase: onPhase) }
         starting = task
         lock.unlock()
         do {
@@ -117,27 +132,49 @@ final class CatNodeEngine {
         }
     }
 
-    private func boot(sourceURL: String) async throws {
+    private func boot(sourceURL: String,
+                      onPhase: @MainActor @escaping (String) -> Void) async throws {
         Self.installCrashHandlers()
         Self.log("=== 引擎启动 source=\(sourceURL)")
-        var scriptURL = sourceURL.trimmingCharacters(in: .whitespaces)
-        if scriptURL.lowercased().hasSuffix(".md5") {
-            scriptURL = String(scriptURL.dropLast(4))
-        }
-        let data: Data
-        do {
-            data = try await API.fetchData(scriptURL)
-        } catch {
-            Self.log("脚本下载失败: \(error.localizedDescription)")
-            throw EngineError.downloadFailed(error.localizedDescription)
-        }
-        guard data.count > 100 else { throw EngineError.downloadFailed("脚本为空") }
-        Self.log("脚本下载成功 \(data.count) 字节")
-
         let fm = FileManager.default
         let dir = Self.workDir
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        try data.write(to: dir.appendingPathComponent("index.js"))
+        let scriptFile = dir.appendingPathComponent("index.js")
+
+        var scriptURL = sourceURL.trimmingCharacters(in: .whitespaces)
+        let isMD5 = scriptURL.lowercased().hasSuffix(".md5")
+        // 猫爪源先对比 MD5：本地缓存脚本与远端校验值一致就不重复下载
+        var cacheFresh = false
+        if isMD5 {
+            await onPhase("正在对比 MD5")
+            if let md5Data = try? await API.fetchData(scriptURL),
+               let text = String(data: md5Data, encoding: .utf8),
+               let remote = Self.firstMD5(in: text),
+               let local = try? Data(contentsOf: scriptFile), local.count > 100 {
+                let localMD5 = Insecure.MD5.hash(data: local)
+                    .map { String(format: "%02x", $0) }.joined()
+                cacheFresh = (localMD5 == remote)
+                Self.log("MD5 对比 remote=\(remote) local=\(localMD5) fresh=\(cacheFresh)")
+            }
+            scriptURL = String(scriptURL.dropLast(4))
+        }
+        if cacheFresh {
+            await onPhase("文件已是最新，正在启动引擎")
+            Self.log("脚本缓存未变，跳过下载")
+        } else {
+            await onPhase("正在下载文件")
+            let data: Data
+            do {
+                data = try await API.fetchData(scriptURL)
+            } catch {
+                Self.log("脚本下载失败: \(error.localizedDescription)")
+                throw EngineError.downloadFailed(error.localizedDescription)
+            }
+            guard data.count > 100 else { throw EngineError.downloadFailed("脚本为空") }
+            Self.log("脚本下载成功 \(data.count) 字节")
+            try data.write(to: scriptFile)
+            await onPhase("正在启动引擎")
+        }
         let bootstrap = dir.appendingPathComponent("bootstrap.js")
         try Self.bootstrapJS.write(to: bootstrap, atomically: true, encoding: .utf8)
 

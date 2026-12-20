@@ -7,7 +7,7 @@ import Combine
 /// 分类胶囊行与更多推荐网格浅色版。
 struct HomeView: View {
     @EnvironmentObject var store: Store
-    /// 纸飞机按钮跳直播页（由 RootView 注入切 tab）
+    /// 保留参数（纸飞机已改推送，不再跳直播）
     var onLive: () -> Void = {}
     @State private var categories: [VodCategory] = []
     @State private var selectedType: String? = nil
@@ -18,6 +18,7 @@ struct HomeView: View {
     @State private var error: String?
     @State private var showSitePicker = false
     @State private var showSearch = false
+    @State private var showPush = false
     @State private var heroIndex = 0
     @State private var loadToken = 0
     /// 已加载数据的站点 key；站点变化（换站/换源后配置加载完）自动重载
@@ -60,6 +61,9 @@ struct HomeView: View {
             }
             .sheet(isPresented: $showSearch) {
                 SearchView()
+            }
+            .sheet(isPresented: $showPush) {
+                PushView()
             }
             .task {
                 if store.config == nil { await store.loadConfig() }
@@ -152,7 +156,7 @@ struct HomeView: View {
     }
 
     /// MiraPlay 顶部栏：左白胶囊「站点|首页」点按换站；
-    /// 右白胶囊纸飞机（跳直播）+ 搜索（sheet 打开搜索页）。
+    /// 右白胶囊纸飞机（推送链接直接播放）+ 搜索（sheet 打开搜索页）。
     private var topBar: some View {
         HStack(alignment: .center, spacing: 10) {
             Button {
@@ -178,7 +182,7 @@ struct HomeView: View {
 
             HStack(spacing: 0) {
                 Button {
-                    onLive()
+                    showPush = true
                 } label: {
                     Image(systemName: "paperplane.fill")
                         .font(.system(size: 16, weight: .semibold))
@@ -186,7 +190,7 @@ struct HomeView: View {
                         .frame(width: 42, height: 38)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("直播")
+                .accessibilityLabel("推送")
                 Rectangle().fill(Color.black.opacity(0.1))
                     .frame(width: 0.5, height: 20)
                 Button {
