@@ -1593,9 +1593,10 @@ struct DetailView: View {
     /// 数据三路兜底合并：刮削名单（豆瓣/TMDB，带头像角色名）为主，
     /// 源站 vod_actor/vod_director 独有的人补在后面；加载中先出
     /// 占位骨架，全部匹配不到也显示区块+手动匹配入口，不整块消失。
-    @ViewBuilder
-    private func castRow(_ vod: Vod) -> some View {
-        let splitNames: (String) -> [String] = { raw in
+    /// 演职名单合并（普通函数：@ViewBuilder 里不许写 for 等控制流，
+    /// CI run45 在此报 closure containing control flow statement）。
+    private func mergedCastPeople(_ vod: Vod) -> [CastPerson] {
+        func splitNames(_ raw: String) -> [String] {
             raw.components(separatedBy: CharacterSet(charactersIn: ",，、/"))
                 .map { $0.trimmingCharacters(in: .whitespaces) }
                 .filter { !$0.isEmpty && $0.count <= 20 }
@@ -1608,6 +1609,12 @@ struct DetailView: View {
         for name in splitNames(vod.vodActor) where seen.insert(CastPhotos.norm(name)).inserted {
             people.append(CastPerson(name: name, role: "演员", avatar: ""))
         }
+        return people
+    }
+
+    @ViewBuilder
+    private func castRow(_ vod: Vod) -> some View {
+        let people = mergedCastPeople(vod)
         VStack(alignment: .leading, spacing: 12) {
             Text("演职人员").font(.system(size: 17, weight: .semibold)).foregroundColor(.white)
                 .padding(.horizontal, 16)
