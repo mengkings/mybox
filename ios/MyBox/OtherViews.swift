@@ -453,7 +453,13 @@ struct SearchView: View {
                     return vods.map { (site, $0) }
                 }
             }
-            for await batch in group { results += batch }
+            for await batch in group {
+                // 每站最多 30 条 + 去重，慢站不拖累列表渲染
+                for pair in Array(batch.prefix(30))
+                where !results.contains(where: { $0.0.key == pair.0.key && $0.1.vodId == pair.1.vodId }) {
+                    results.append(pair)
+                }
+            }
         }
         searching = false
     }

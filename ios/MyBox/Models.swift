@@ -1,6 +1,6 @@
 import Foundation
 
-struct TVBoxConfig: Decodable {
+struct TVBoxConfig: Codable {
     var sites: [Site] = []
     var lives: [LiveSource] = []
     init(sites: [Site], lives: [LiveSource]) {
@@ -15,7 +15,7 @@ struct TVBoxConfig: Decodable {
     }
 }
 
-struct Site: Decodable, Identifiable, Hashable {
+struct Site: Codable, Identifiable, Hashable {
     var key: String
     var name: String
     var type: Int
@@ -85,11 +85,12 @@ struct Site: Decodable, Identifiable, Hashable {
     }
 }
 
-struct LiveSource: Decodable, Identifiable, Hashable {
+struct LiveSource: Codable, Identifiable, Hashable {
     var name: String
     var url: String
     var id: String { url }
     enum CodingKeys: String, CodingKey { case name, url }
+    init(name: String, url: String) { self.name = name; self.url = url }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         name = (try? c.decode(String.self, forKey: .name)) ?? "直播"
@@ -260,6 +261,7 @@ extension Vod {
 }
 
 struct CMSResponse: Decodable {
+    init(list: [Vod] = [], categories: [VodCategory] = []) { self.list = list; self.class = categories }
     var list: [Vod] = []
     var `class`: [VodCategory] = []
     enum CodingKeys: String, CodingKey { case list, `class` }

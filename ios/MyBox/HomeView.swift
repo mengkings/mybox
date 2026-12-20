@@ -406,7 +406,9 @@ struct HomeView: View {
                     }
                     .buttonStyle(.plain)
                     .onAppear {
-                        if vod.id == vods.last?.id { Task { await loadMore() } }
+                        // 提前 6 个触发下一页，滑到底之前数据已到
+                        if let idx = vods.firstIndex(where: { $0.id == vod.id }),
+                           idx >= vods.count - 6 { Task { await loadMore() } }
                     }
                 }
             }
@@ -429,6 +431,8 @@ struct HomeView: View {
             let resp = try await API.home(site: site, typeId: selectedType, page: 1)
             guard token == loadToken else { return }
             vods = resp.list
+            // 海报预取：首屏图后台先下，滑到时直接显示
+            RemoteImage.prefetch(resp.list.prefix(18).map(\.vodPic))
             if !resp.class.isEmpty { categories = resp.class }
             if selectedType == nil {
                 await loadRows(site: site, token: token)
@@ -451,24 +455,34 @@ struct HomeView: View {
             ("电影筛选", { $0.contains("片") && !$0.contains("纪录") }),
         ]
         var usedIds = Set<String>()
-        var built: [HomeRow] = []
+        var jobs: [(Int, String, String?)] = []  // (顺序, 行标题, 分类id)
         for (index, def) in defs.enumerated() {
-            var list: [Vod] = []
-            if let cat = categories.first(where: { def.match($0.typeName) && !usedIds.contains($0.typeId) }) {
-                usedIds.insert(cat.typeId)
-                if let resp = try? await API.home(site: site, typeId: cat.typeId, page: 1) {
-                    list = resp.list
+            let cat = categories.first { def.match($0.typeName) && !usedIds.contains($0.typeId) }
+            if let cat { usedIds.insert(cat.typeId) }
+            jobs.append((index, def.title, cat?.typeId))
+        }
+        // 四行并发拉（旧版串行逐行等，总时长=四行之和）
+        let fetched = await withTaskGroup(of: (Int, String, [Vod]).self) { group in
+            for (index, title, typeId) in jobs {
+                group.addTask {
+                    var list: [Vod] = []
+                    if let typeId,
+                       let resp = try? await API.home(site: site, typeId: typeId, page: 1) {
+                        list = resp.list
+                    }
+                    return (index, title, list)
                 }
             }
-            if list.isEmpty {
-                list = Array(vods.dropFirst(index * 6).prefix(12))
-            }
-            if !list.isEmpty {
-                built.append(HomeRow(title: def.title, vods: Array(list.prefix(15))))
-            }
-            guard token == loadToken else { return }
-            rows = built
+            var out: [(Int, String, [Vod])] = []
+            for await item in group { out.append(item) }
+            return out.sorted { $0.0 < $1.0 }
         }
+        guard token == loadToken else { return }
+        rows = fetched.compactMap { index, title, list in
+            let final = list.isEmpty ? Array(vods.dropFirst(index * 6).prefix(12)) : list
+            return final.isEmpty ? nil : HomeRow(title: title, vods: Array(final.prefix(15)))
+        }
+        RemoteImage.prefetch(rows.flatMap { $0.vods.prefix(8).map(\.vodPic) })
     }
 
     private func loadMore() async {

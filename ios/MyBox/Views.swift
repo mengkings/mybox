@@ -706,17 +706,33 @@ struct PlayerScreen: View {
 extension PlayerScreen {
     /// 跨站兜底：同片名搜其他采集站，取可播线路追加
     @MainActor func loadFallback(lastError: String, label: String, url: String) async {
-        var found: [(label: String, url: String)] = []
-        for site in item.fallbackSites where site.key != item.excludeSiteKey && !site.isSpider {
-            if found.count >= 6 { break }
-            guard let hits = try? await API.search(site: site, keyword: item.vodName),
-                  let hit = hits.first(where: { $0.vodName == item.vodName }) ?? hits.first,
-                  let det = try? await API.detail(site: site, vodId: hit.vodId) else { continue }
-            for c in det.candidates(episodeName: episodeName, episodeIndex: item.episodeIndex)
-            where !c.url.contains("/share/") && !all.contains(where: { $0.url == c.url }) {
-                found.append((label: "\(site.cleanName)·\(c.label)", url: c.url))
+        // 跨站兜底并行搜（旧版逐站串行，最坏等十几站超时之和）
+        let sites = Array(item.fallbackSites
+            .filter { $0.key != item.excludeSiteKey && !$0.isSpider }.prefix(8))
+        let name = item.vodName, epName = episodeName, epIdx = item.episodeIndex
+        var found: [(label: String, url: String)] = await withTaskGroup(
+            of: [(label: String, url: String)].self) { group in
+            for site in sites {
+                group.addTask {
+                    guard let hits = try? await API.search(site: site, keyword: name),
+                          let hit = hits.first(where: { $0.vodName == name }) ?? hits.first,
+                          let det = try? await API.detail(site: site, vodId: hit.vodId)
+                    else { return [] }
+                    return det.candidates(episodeName: epName, episodeIndex: epIdx)
+                        .filter { !$0.url.contains("/share/") }
+                        .map { (label: "\(site.cleanName)·\($0.label)", url: $0.url) }
+                }
             }
+            var out: [(label: String, url: String)] = []
+            for await batch in group {
+                for c in batch where !out.contains(where: { $0.url == c.url }) {
+                    out.append(c)
+                }
+                if out.count >= 6 { group.cancelAll(); break }
+            }
+            return Array(out.prefix(6))
         }
+        found.removeAll { c in all.contains { $0.url == c.url } }
         if found.isEmpty {
             isBuffering = false
             statusText = "播放失败：\(lastError)\n线路：\(label)\n地址：\(url)\n其他站也未找到可播线路"
@@ -864,13 +880,28 @@ struct DetailView: View {
     private func crossSiteDetail(originalError: Error) async throws -> Vod {
         let title = vodName.trimmingCharacters(in: .whitespaces)
         guard !title.isEmpty else { throw originalError }
-        for other in store.supportedSites where other.key != site.key {
-            guard let hits = try? await API.search(site: other, keyword: title) else { continue }
-            let hit = hits.first { CastPhotos.norm($0.vodName) == CastPhotos.norm(title) } ?? hits.first
-            if let hit, let det = try? await API.detail(site: other, vodId: hit.vodId) {
-                detailSite = other
-                return det
+        // 跨站找详情并行竞速，先出详情的站赢（旧版逐站串行）
+        let others = Array(store.supportedSites.filter { $0.key != site.key }.prefix(8))
+        let winner: (Site, Vod)? = await withTaskGroup(of: (Site, Vod)?.self) { group in
+            for other in others {
+                group.addTask {
+                    guard let hits = try? await API.search(site: other, keyword: title),
+                          let hit = hits.first(where: {
+                              CastPhotos.norm($0.vodName) == CastPhotos.norm(title)
+                          }) ?? hits.first,
+                          let det = try? await API.detail(site: other, vodId: hit.vodId)
+                    else { return nil }
+                    return (other, det)
+                }
             }
+            for await result in group {
+                if let result { group.cancelAll(); return result }
+            }
+            return nil
+        }
+        if let (other, det) = winner {
+            detailSite = other
+            return det
         }
         throw APIError.message("「\(title)」详情加载失败：\(originalError.localizedDescription)；其他站也未搜到可播详情")
     }

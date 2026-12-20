@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import ImageIO
 
 /// 自定义封面加载：相对路径拼接、协议相对、http 放行（ATS 已开）、
 /// Referer/UA 防盗链头、失败重试一次、内存缓存。
@@ -78,14 +79,54 @@ struct RemoteImage: View {
         await fetchImage(urlString) != nil
     }
 
+    /// 批量预取（限 6 并发）：首页首屏海报后台先下
+    static func prefetch(_ urls: [String]) {
+        let list = Array(Set(urls.filter { !$0.isEmpty })).prefix(36)
+        guard !list.isEmpty else { return }
+        Task.detached(priority: .utility) {
+            await withTaskGroup(of: Void.self) { group in
+                var running = 0
+                for u in list {
+                    if running >= 6 { await group.next(); running -= 1 }
+                    running += 1
+                    group.addTask { _ = await fetchImage(u) }
+                }
+            }
+        }
+    }
+
+    /// 在途请求去重：同一图多处同时要，只发一个请求
+    private final class InFlight {
+        static let shared = InFlight()
+        private var tasks: [String: Task<UIImage?, Never>] = [:]
+        private let lock = NSLock()
+        func task(for key: String, make: () -> Task<UIImage?, Never>) -> Task<UIImage?, Never> {
+            lock.lock(); defer { lock.unlock() }
+            if let t = tasks[key] { return t }
+            let t = make(); tasks[key] = t; return t
+        }
+        func clear(_ key: String) { lock.lock(); tasks[key] = nil; lock.unlock() }
+    }
+
     static func fetchImage(_ urlString: String) async -> UIImage? {
         let resolved = resolve(urlString)
         guard let url = resolved.url else { return nil }
         if let cached = ImageCache.shared.object(forKey: url.absoluteString as NSString) {
             return cached
         }
+        let key = url.absoluteString
+        let task = InFlight.shared.task(for: key) {
+            Task { await download(resolved: resolved, url: url) }
+        }
+        let img = await task.value
+        InFlight.shared.clear(key)
+        return img
+    }
+
+    private static func download(resolved: (url: URL?, headers: [String: String]),
+                                 url: URL) async -> UIImage? {
         for attempt in 0..<2 {
-            var req = URLRequest(url: url, timeoutInterval: 15)
+            var req = URLRequest(url: url, timeoutInterval: 10)
             req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
                          forHTTPHeaderField: "User-Agent")
             if let host = url.host {
@@ -93,13 +134,14 @@ struct RemoteImage: View {
                              forHTTPHeaderField: "Referer")
             }
             for (k, v) in resolved.headers { req.setValue(v, forHTTPHeaderField: k) }
-            if let (data, resp) = try? await URLSession.shared.data(for: req),
+            if let (data, resp) = try? await API.session.data(for: req),
                (resp as? HTTPURLResponse)?.statusCode == 200,
-               let img = UIImage(data: data) {
-                ImageCache.shared.setObject(img, forKey: url.absoluteString as NSString)
+               let img = downsampled(data, maxPixel: 720) {
+                ImageCache.shared.setObject(img, forKey: url.absoluteString as NSString,
+                                            cost: Int(img.size.width * img.size.height * 4))
                 return img
             }
-            if attempt == 0 { try? await Task.sleep(nanoseconds: 600_000_000) }
+            if attempt == 0 { try? await Task.sleep(nanoseconds: 250_000_000) }
         }
         return nil
     }
@@ -108,8 +150,31 @@ struct RemoteImage: View {
         if let img = await Self.fetchImage(urlString) { image = img }
         else { onFailure?() }
     }
+
+    /// 降采样解码：海报原图常 1600px+，显示只要 ~400px，
+    /// 按 720 上限解码，内存从 ~15MB/张降到 ~1MB，滚动不卡。
+    static func downsampled(_ data: Data, maxPixel: Int) -> UIImage? {
+        let opts: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let src = CGImageSourceCreateWithData(data as CFData, opts as CFDictionary) else {
+            return UIImage(data: data)
+        }
+        let thumbOpts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, thumbOpts as CFDictionary)
+        else { return UIImage(data: data) }
+        return UIImage(cgImage: cg)
+    }
 }
 
 final class ImageCache {
-    static let shared = NSCache<NSString, UIImage>()
+    static let shared: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.totalCostLimit = 120 * 1024 * 1024
+        c.countLimit = 300
+        return c
+    }()
 }

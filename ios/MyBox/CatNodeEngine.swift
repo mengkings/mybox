@@ -264,9 +264,9 @@ final class CatNodeEngine {
             throw EngineError.switchFailed("当前源不支持热切换（\(error.localizedDescription)）")
         }
         // 代理切完再确认一遍 health
-        for _ in 0..<40 {
+        for _ in 0..<130 {
             if await Self.healthOK() { return }
-            try await Task.sleep(nanoseconds: 500_000_000)
+            try await Task.sleep(nanoseconds: 150_000_000)
         }
         throw EngineError.switchFailed("新源 health 未通，详情见设置「引擎日志」")
     }
@@ -321,12 +321,12 @@ final class CatNodeEngine {
         thread.name = "catvod-node"
         thread.start()
 
-        for i in 0..<240 {
+        for i in 0..<800 {
             if await Self.healthOK() {
-                Self.log("健康检查通过，引擎就绪（约 \(Double(i) * 0.5) 秒）")
+                Self.log("健康检查通过，引擎就绪（约 \(Double(i) * 0.15) 秒）")
                 return
             }
-            try await Task.sleep(nanoseconds: 500_000_000)
+            try await Task.sleep(nanoseconds: 150_000_000)
         }
         Self.log("启动超时 120 秒，health 未通")
         throw EngineError.startTimeout

@@ -16,11 +16,38 @@ enum APIError: LocalizedError {
 }
 
 struct API {
-    static func fetchData(_ urlString: String) async throws -> Data {
+    /// 共用会话：同主机 8 并发连接、等连接不无限排队，聚合搜索/多行并发不堵
+    static let session: URLSession = {
+        let cfg = URLSessionConfiguration.default
+        cfg.httpMaximumConnectionsPerHost = 8
+        cfg.timeoutIntervalForRequest = 15
+        cfg.timeoutIntervalForResource = 30
+        cfg.waitsForConnectivity = false
+        return URLSession(configuration: cfg)
+    }()
+
+    /// 结果缓存（首页/分类/搜索/详情）：切分类、返回首页、重复搜索直接命中
+    private final class RespCache {
+        static let shared = RespCache()
+        private var store: [String: (Date, CMSResponse)] = [:]
+        private let lock = NSLock()
+        func get(_ key: String, ttl: TimeInterval) -> CMSResponse? {
+            lock.lock(); defer { lock.unlock() }
+            guard let (at, resp) = store[key], Date().timeIntervalSince(at) < ttl else { return nil }
+            return resp
+        }
+        func set(_ key: String, _ resp: CMSResponse) {
+            lock.lock(); store[key] = (Date(), resp)
+            if store.count > 200 { store.removeAll() }
+            lock.unlock()
+        }
+    }
+
+    static func fetchData(_ urlString: String, timeout: TimeInterval = 12) async throws -> Data {
         guard let url = URL(string: urlString) else { throw APIError.badURL }
-        var req = URLRequest(url: url, timeoutInterval: 20)
+        var req = URLRequest(url: url, timeoutInterval: timeout)
         req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
-        let (data, _) = try await URLSession.shared.data(for: req)
+        let (data, _) = try await session.data(for: req)
         return data
     }
 
@@ -110,11 +137,11 @@ struct API {
         guard let url = URL(string: "\(CatNodeEngine.baseURL)\(site.api)/\(action)") else {
             throw APIError.badURL
         }
-        var req = URLRequest(url: url, timeoutInterval: 60)
+        var req = URLRequest(url: url, timeoutInterval: 25)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, resp) = try await URLSession.shared.data(for: req)
+        let (data, resp) = try await session.data(for: req)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         if code >= 400 {
             let text = String(data: data, encoding: .utf8) ?? ""
@@ -157,15 +184,25 @@ struct API {
     }
 
     static func home(site: Site, typeId: String?, page: Int) async throws -> CMSResponse {
+        let cacheKey = "home|\(site.key)|\(typeId ?? "")|\(page)"
+        if page == 1, let hit = RespCache.shared.get(cacheKey, ttl: 120) { return hit }
+        let resp = try await homeUncached(site: site, typeId: typeId, page: page)
+        if page == 1 { RespCache.shared.set(cacheKey, resp) }
+        return resp
+    }
+
+    private static func homeUncached(site: Site, typeId: String?, page: Int) async throws -> CMSResponse {
         if site.isSpider {
             if let t = typeId, !t.isEmpty {
                 return try await spiderCMS(site: site, action: "category",
                                            body: ["id": t, "page": page, "filter": true,
                                                   "extend": [String: String]()])
             }
-            var resp = try await spiderCMS(site: site, action: "home", body: ["filter": true])
-            if resp.list.isEmpty,
-               let vod = try? await spiderCMS(site: site, action: "homeVod", body: [:]) {
+            // home 与 homeVod 并行发，不再等 home 空了才串行补
+            async let homeTask = spiderCMS(site: site, action: "home", body: ["filter": true])
+            async let vodTask = try? await spiderCMS(site: site, action: "homeVod", body: [:])
+            var resp = try await homeTask
+            if resp.list.isEmpty, let vod = await vodTask {
                 resp.list = vod.list
             }
             return resp
@@ -174,33 +211,59 @@ struct API {
         // detail 不返回 class 分类，首页第一页再补拉 list 合并分类。
         var q = ["ac": "detail", "pg": String(page)]
         if let t = typeId, !t.isEmpty { q["t"] = t }
-        var resp = try await cms(site: site, query: q)
-        if resp.class.isEmpty, page == 1 {
-            if let listResp = try? await cms(site: site, query: ["ac": "list", "pg": "1"]) {
-                resp.class = listResp.class
-            }
+        // detail（带海报）与 list（带分类）并行，不串行等
+        async let detailTask = cms(site: site, query: q)
+        async let listTask: CMSResponse? = page == 1 ? (try? await cms(site: site, query: ["ac": "list", "pg": "1"])) : nil
+        var resp = try await detailTask
+        if resp.class.isEmpty, let listResp = await listTask {
+            resp.class = listResp.class
         }
         return resp
     }
 
     static func detail(site: Site, vodId: String) async throws -> Vod? {
+        let cacheKey = "detail|\(site.key)|\(vodId)"
+        if let hit = RespCache.shared.get(cacheKey, ttl: 300) { return hit.list.first }
+        let vod = try await detailUncached(site: site, vodId: vodId)
+        if let vod { RespCache.shared.set(cacheKey, CMSResponse(list: [vod])) }
+        return vod
+    }
+
+    private static func detailUncached(site: Site, vodId: String) async throws -> Vod? {
         if site.isSpider {
-            // 各站 detail 入参不一：id 数组（标准）/ id 字符串 / ids 数组，逐个试；
-            // 全失败抛最后一个具体错误，不再只报「加载失败」
-            var lastError: Error = APIError.message("详情为空（该站可能只是推荐站，无详情）")
-            for body: [String: Any] in [["id": [vodId]], ["id": vodId], ["ids": [vodId]]] {
-                do {
-                    let resp = try await spiderCMS(site: site, action: "detail", body: body)
-                    if let vod = resp.list.first { return vod }
-                } catch { lastError = error }
+            // 各站 detail 入参不一：三种入参并行竞速，先出详情的赢，
+            // 不再串行逐个等失败；全失败抛具体错误。
+            let bodies: [[String: Any]] = [["id": [vodId]], ["id": vodId], ["ids": [vodId]]]
+            return try await withTaskGroup(of: (Vod?, Error?).self) { group in
+                for body in bodies {
+                    group.addTask {
+                        do {
+                            let resp = try await spiderCMS(site: site, action: "detail", body: body)
+                            return (resp.list.first, nil)
+                        } catch { return (nil, error) }
+                    }
+                }
+                var lastError: Error = APIError.message("详情为空（该站可能只是推荐站，无详情）")
+                for await (vod, err) in group {
+                    if let vod { group.cancelAll(); return vod }
+                    if let err { lastError = err }
+                }
+                throw lastError
             }
-            throw lastError
         }
         let resp = try await cms(site: site, query: ["ac": "detail", "ids": vodId])
         return resp.list.first
     }
 
     static func search(site: Site, keyword: String) async throws -> [Vod] {
+        let cacheKey = "search|\(site.key)|\(keyword)"
+        if let hit = RespCache.shared.get(cacheKey, ttl: 180) { return hit.list }
+        let list = try await searchUncached(site: site, keyword: keyword)
+        RespCache.shared.set(cacheKey, CMSResponse(list: list))
+        return list
+    }
+
+    private static func searchUncached(site: Site, keyword: String) async throws -> [Vod] {
         if site.isSpider {
             let resp = try await spiderCMS(site: site, action: "search",
                                            body: ["wd": keyword, "quick": false, "page": 1])
@@ -239,7 +302,12 @@ struct API {
     /// 直播 txt（TVBox 格式）/ m3u 解析；txt 无台标时先试同名 .m3u 的
     /// tvg-logo 表，再按名拼公开台标库。
     static func loadLive(_ urlString: String) async throws -> [LiveChannel] {
-        let data = try await fetchData(urlString)
+        // txt 与同名 m3u（台标表）并行拉，不串行
+        async let mainTask = fetchData(urlString)
+        async let m3uTask: Data? = urlString.hasSuffix(".txt")
+            ? (try? fetchData(String(urlString.dropLast(4)) + ".m3u")) : nil
+        let data = try await mainTask
+        let m3uData = await m3uTask
         guard let text = String(data: data, encoding: .utf8) else { throw APIError.badData }
         if text.contains("#EXTM3U") {
             return mergeChannels(parseM3U(text).map { ch in
@@ -269,8 +337,7 @@ struct API {
         }
         // 同目录 live.m3u 带 tvg-logo（自有源即如此），按归一名补台标
         var logoMap: [String: String] = [:]
-        if urlString.hasSuffix(".txt"),
-           let m3uData = try? await fetchData(String(urlString.dropLast(4)) + ".m3u"),
+        if let m3uData,
            let m3uText = String(data: m3uData, encoding: .utf8),
            m3uText.contains("#EXTM3U") {
             for ch in parseM3U(m3uText) where !ch.logo.isEmpty {

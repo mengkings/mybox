@@ -143,7 +143,7 @@ final class Store: ObservableObject {
             loadingConfig = true
             loadPhase = "正在对比 index.js.md5"
             do {
-                try await CatNodeEngine.shared.forceReload(configURL) { [weak self] phase in
+                try await CatNodeEngine.shared.forceReload(sourceURL: configURL) { [weak self] phase in
                     self?.loadPhase = phase
                 }
             } catch {
@@ -158,13 +158,21 @@ final class Store: ObservableObject {
 
     func loadConfig() async {
         guard !configURL.isEmpty else { return }
+        // 缓存优先：上次的站点表先出首页（启动页只亮图标动画），
+        // 引擎/MD5/下载在后台刷新，刷完无感替换。
+        if config == nil, let cached = Self.cachedConfig(for: configURL) {
+            config = cached
+            if currentSite == nil, let first = supportedSites.first { siteKey = first.key }
+        }
         loadingConfig = true
         configError = nil
         loadPhase = CatNodeEngine.isCatSource(configURL) ? "正在对比 index.js.md5" : "正在下载 config.json"
         do {
-            config = try await API.loadConfig(configURL) { [weak self] phase in
+            let fresh = try await API.loadConfig(configURL) { [weak self] phase in
                 self?.loadPhase = phase
             }
+            config = fresh
+            Self.cacheConfig(fresh, for: configURL)
             // 一次性迁移：旧默认站（电影天堂/天涯，CDN 常拦截）换到验通的百度采集
             if !UserDefaults.standard.bool(forKey: "playFixV2") {
                 UserDefaults.standard.set(true, forKey: "playFixV2")
@@ -173,9 +181,26 @@ final class Store: ObservableObject {
             }
             if currentSite == nil, let first = supportedSites.first { siteKey = first.key }
         } catch {
-            configError = error.localizedDescription
+            // 有缓存站点表时后台刷新失败不打断使用，只在无缓存时报错
+            if config == nil { configError = error.localizedDescription }
         }
         loadingConfig = false
+    }
+
+    // MARK: - 配置缓存（站点表落盘，启动先出首页）
+    private static func configCacheURL(for source: String) -> URL {
+        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        let key = source.unicodeScalars.reduce(5381) { ($0 &* 33) &+ Int($1.value) }
+        return dir.appendingPathComponent("config-cache-\(abs(key)).json")
+    }
+    static func cachedConfig(for source: String) -> TVBoxConfig? {
+        guard let data = try? Data(contentsOf: configCacheURL(for: source)) else { return nil }
+        return try? JSONDecoder().decode(TVBoxConfig.self, from: data)
+    }
+    static func cacheConfig(_ cfg: TVBoxConfig, for source: String) {
+        if let data = try? JSONEncoder().encode(cfg) {
+            try? data.write(to: configCacheURL(for: source), options: .atomic)
+        }
     }
 
     func isFavorite(_ item: SavedItem) -> Bool { favorites.contains { $0.id == item.id } }
