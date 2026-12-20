@@ -284,7 +284,9 @@ final class CatNodeEngine {
             if await Self.healthOK() { break }
             try? await Task.sleep(nanoseconds: 300_000_000)
         }
-        if let url = URL(string: "\(Self.baseURL)/__mybox/switch") {
+        // switch 接口只在监督代理 9989 上；直连模式 baseURL 是源的 9988，
+        // 打过去只会吃源的 404（Route POST /__mybox/switch not found）
+        if let url = URL(string: "http://127.0.0.1:9989/__mybox/switch") {
             var req = URLRequest(url: url, timeoutInterval: 150)
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -314,27 +316,39 @@ final class CatNodeEngine {
         Self.log("=== 热换源 -> \(sourceURL) force=\(force)")
         let fileName = try await prepareScript(sourceURL: sourceURL, onPhase: onPhase)
         await onPhase("正在切换源")
-        guard let url = URL(string: "\(Self.baseURL)/__mybox/switch") else {
-            throw EngineError.switchFailed("监督层地址不正确")
-        }
-        var req = URLRequest(url: url, timeoutInterval: 150)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try JSONSerialization.data(
-            withJSONObject: ["file": fileName, "force": force])
-        do {
+        // switch 接口只在监督代理 9989 上。旧版直连模式 baseURL=9988，
+        // 请求打到源本身吃 404 Route POST /__mybox/switch not found。
+        // 3.3.0 起监督代理常驻不关（直连也保留），直连换源由监督层同
+        // 进程 stop 旧源→require 新源 start→探活切后端，失败恢复旧源。
+        func postSwitch() async throws -> (Int, String) {
+            let url = URL(string: "http://127.0.0.1:9989/__mybox/switch")!
+            var req = URLRequest(url: url, timeoutInterval: 150)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try JSONSerialization.data(
+                withJSONObject: ["file": fileName, "force": force])
             let (data, resp) = try await URLSession.shared.data(for: req)
-            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            let text = String(data: data, encoding: .utf8) ?? ""
+            return ((resp as? HTTPURLResponse)?.statusCode ?? 0,
+                    String(data: data, encoding: .utf8) ?? "")
+        }
+        do {
+            var (code, text) = try await postSwitch()
             Self.log("switch 响应 HTTP \(code) \(text.prefix(200))")
+            if code == 404 {
+                // 代理刚恢复/旧监督层残留：探活后重试一次同一接口
+                Self.log("switch 404，探活监督代理后重试")
+                _ = await Self.waitReady(seconds: 5)
+                (code, text) = try await postSwitch()
+                Self.log("switch 重试响应 HTTP \(code) \(text.prefix(200))")
+            }
             guard code == 200 else {
                 throw EngineError.switchFailed(String(text.prefix(160)))
             }
+            Self.setActivePort(9989)
         } catch let e as EngineError {
             throw e
         } catch {
-            // 监督层不在（直连模式的源写死了 9988）：只能重启
-            throw EngineError.switchFailed("当前源不支持热切换（\(error.localizedDescription)）")
+            throw EngineError.switchFailed("监督层无响应（\(error.localizedDescription)），退出重开 App 一次再换")
         }
         // 代理切完再确认一遍 health
         for _ in 0..<130 {
@@ -573,18 +587,61 @@ final class CatNodeEngine {
       if (!port) throw new Error('源服务未就绪（health 不通）');
       return { file, mod: m, port };
     }
+    async function stopMod(entry) {
+      if (entry && entry.mod && typeof entry.mod.stop === 'function') {
+        try { await entry.mod.stop(); log('源已 stop ' + entry.file); }
+        catch (e) { log('源 stop 失败 ' + (e && e.message)); }
+      }
+    }
+    async function waitFree(port, ms) {
+      const t0 = Date.now();
+      while (Date.now() - t0 < ms) {
+        if (!(await health(port))) return true;
+        await sleep(100);
+      }
+      return !(await health(port));
+    }
     async function switchTo(file, force) {
       if (!force && current && current.file === file && await health(current.port)) return current;
       const prev = current;
       const wanted = prev ? nextBackend++ : SOURCE_PORT;
-      const next = await loadSource(file, wanted); // 失败抛错，prev 仍在跑、代理未切
+      let next;
+      try {
+        next = await loadSource(file, wanted); // 先起新源，失败 prev 仍在跑
+      } catch (e1) {
+        if (!prev || !fs.existsSync(path.join(__dirname, file))) throw e1;
+        // 直连/写死端口源：新源起不来多半是旧源占着 9988。
+        // 同进程 stop 旧源 → require 新源 start（旧端口）→ 探活；
+        // 新源也失败则把旧源重新 start 恢复，不留死引擎。
+        log('新源直起失败，停旧源重试 ' + (e1 && e1.message));
+        await stopMod(prev);
+        await waitFree(prev.port, 5000);
+        try {
+          next = await loadSource(file, prev.port);
+        } catch (e2) {
+          log('新源重试失败，恢复旧源 ' + (e2 && e2.message));
+          await waitFree(prev.port, 3000);
+          try {
+            const restored = await loadSource(prev.file, prev.port);
+            backendPort = restored.port;
+            current = restored;
+            log('旧源已恢复 backend=' + restored.port);
+          } catch (e3) {
+            backendPort = 0;
+            current = null;
+            log('旧源恢复也失败 ' + (e3 && e3.message));
+          }
+          throw e2;
+        }
+        backendPort = next.port;
+        current = next;
+        log('已切换到 ' + file + ' backend=' + next.port + '（停旧起新）');
+        return next;
+      }
       backendPort = next.port;
       current = next;
       log('已切换到 ' + file + ' backend=' + next.port);
-      if (prev && prev.mod && typeof prev.mod.stop === 'function') {
-        try { await prev.mod.stop(); log('旧源已 stop'); }
-        catch (e) { log('旧源 stop 失败 ' + (e && e.message)); }
-      }
+      if (prev && prev !== next) await stopMod(prev);
       return next;
     }
     function sendJSON(res, code, obj) {
@@ -660,13 +717,10 @@ final class CatNodeEngine {
     const initFile = process.argv[2] || 'index.js';
     switching = switchTo(initFile)
       .catch(async (e) => {
-        // 回落直连：源写死 9988 不让端口时，关代理让源自己占 9988。
-        // 这种源之后换源需重启 App（监督层已关），Swift 侧会明说。
-        log('监督模式启动失败，回落直连 ' + (e && e.message));
-        backendPort = 0;
-        current = null;
-        try { proxy.closeAllConnections && proxy.closeAllConnections(); } catch (e) {}
-        await Promise.race([new Promise((r) => proxy.close(r)), sleep(2000)]);
+        // 回落直连：源自己占 9988。监督代理 9989 常驻不关——旧版关掉
+        // 代理后 /__mybox/switch 消失，换源请求打到源本身吃 404。
+        // 直连源登记为 current，换源走 switchTo 停旧起新。
+        log('监督模式启动失败，回落直连（代理保留） ' + (e && e.message));
         clearCache();
         process.argv[1] = path.join(__dirname, 'index.js');
         delete process.env.CATVOD_DISABLE_AUTOSTART;
@@ -675,6 +729,14 @@ final class CatNodeEngine {
         if (m && typeof m.start === 'function') {
           Promise.resolve(m.start({ port: SOURCE_PORT })).catch((err) =>
             log('直连 start settled: ' + (err && err.message)));
+        }
+        const port = await waitHealth(SOURCE_PORT, 0, 60000);
+        if (port) {
+          backendPort = port;
+          current = { file: initFile, mod: m, port };
+          log('直连源就绪 backend=' + port);
+        } else {
+          log('直连源 health 未通');
         }
       })
       .finally(() => { switching = null; });
