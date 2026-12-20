@@ -8,8 +8,21 @@ extension Color {
     static let miraBackground = Color(red: 0.965, green: 0.965, blue: 0.975)
 }
 
+/// 方向锁：默认竖屏（首页/详情），播放页锁横屏。
+/// 只靠 requestGeometryUpdate 在侧载容器环境会被拒（3.6.0 真机仍竖版），
+/// 必须由 AppDelegate supportedInterfaceOrientationsFor 返回当前锁。
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    static var orientationLock: UIInterfaceOrientationMask = .portrait
+    func application(_ application: UIApplication,
+                     supportedInterfaceOrientationsFor window: UIWindow?)
+        -> UIInterfaceOrientationMask {
+        Self.orientationLock
+    }
+}
+
 @main
 struct MyBoxApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var store = Store()
     var body: some Scene {
         WindowGroup {

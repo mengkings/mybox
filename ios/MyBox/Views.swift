@@ -175,6 +175,10 @@ struct PlayerScreen: View {
     @State private var showAudio = false
     @State private var audioNames: [String] = []
     @State private var audioSelected = 0
+    /// 是否要求横屏（进播放默认横屏，旋转钮可切竖屏）
+    @State private var wantsLandscape = true
+    /// 容器环境拒绝系统旋转时的兜底：整页旋转 90° 显示横屏
+    @State private var fallbackRotate = false
 
     private var base: [(label: String, url: String)] { episodeCandidates ?? item.candidates }
     private var all: [(label: String, url: String)] { base + extra }
@@ -183,6 +187,23 @@ struct PlayerScreen: View {
     }
 
     var body: some View {
+        GeometryReader { geo in
+            let portrait = geo.size.height > geo.size.width
+            playerBody
+                .frame(width: fallbackRotate && portrait ? geo.size.height : geo.size.width,
+                       height: fallbackRotate && portrait ? geo.size.width : geo.size.height)
+                .rotationEffect(.degrees(fallbackRotate && portrait ? 90 : 0))
+                .position(x: geo.size.width / 2, y: geo.size.height / 2)
+                .onChange(of: portrait) { isPortrait in
+                    // 系统旋转真生效（窗口变横）后关兜底，避免双重旋转
+                    if !isPortrait { fallbackRotate = false }
+                }
+        }
+        .ignoresSafeArea()
+        .background(Color.black.ignoresSafeArea())
+    }
+
+    private var playerBody: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             if let cand = all[safe: index], let u = Self.normalizedURL(cand.url) {
@@ -280,6 +301,8 @@ struct PlayerScreen: View {
         .onDisappear {
             hideTask?.cancel()
             coordinator.resetPlayer()
+            wantsLandscape = false
+            fallbackRotate = false
             setOrientation(.portrait)
         }
         .task(id: index) {
@@ -305,6 +328,10 @@ struct PlayerScreen: View {
     /// 右上 选集/弹幕/倍速/锁定；进度条左上影视 Logo、右上信息 i；
     /// 底左暂停，底右 原画/播放器/字幕/音轨 文字键。
     private var controls: some View {
+        GeometryReader { geo in
+        let narrow = geo.size.width < 560
+        let iconSpacing: CGFloat = narrow ? 2 : 22
+        let pad: CGFloat = narrow ? 10 : 22
         VStack(spacing: 0) {
             // 顶行状态：时间 网速 文件名（截断） 电量
             HStack(spacing: 10) {
@@ -312,7 +339,8 @@ struct PlayerScreen: View {
                 Text(speedText)
                 Text(fileNameText)
                     .lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: 12)
+                    .layoutPriority(-1)
+                Spacer(minLength: 4)
                 Text(batteryText)
                 Image(systemName: "battery.75percent")
                     .foregroundColor(.green)
@@ -320,12 +348,12 @@ struct PlayerScreen: View {
             .font(.system(size: 11.5, weight: .medium).monospacedDigit())
             .foregroundColor(.white)
             .shadow(color: .black.opacity(0.55), radius: 3)
-            .padding(.horizontal, 26).padding(.top, 10)
+            .padding(.horizontal, pad + 4).padding(.top, 10)
 
             // 图标行
             HStack(spacing: 0) {
-                HStack(spacing: 22) {
-                    ctrlIcon("xmark") { onClose() }
+                HStack(spacing: iconSpacing) {
+                    ctrlIcon("xmark") { wantsLandscape = false; fallbackRotate = false; setOrientation(.portrait); onClose() }
                     ctrlIcon("airplayvideo") { showCast = true }
                     ctrlIcon("arrow.triangle.2.circlepath") { toggleOrientation() }
                     ctrlIcon("pip.enter") {
@@ -334,7 +362,7 @@ struct PlayerScreen: View {
                     }
                 }
                 Spacer()
-                HStack(spacing: 22) {
+                HStack(spacing: iconSpacing) {
                     ctrlIcon("rectangle.on.rectangle") {
                         if item.episodes.count > 1 { showEpisodes = true }
                         else { showLines = true }
@@ -383,7 +411,7 @@ struct PlayerScreen: View {
                     }
                 }
             }
-            .padding(.horizontal, 22).padding(.top, 2)
+            .padding(.horizontal, pad).padding(.top, 2)
             .shadow(color: .black.opacity(0.55), radius: 3)
 
             Spacer()
@@ -398,7 +426,8 @@ struct PlayerScreen: View {
                     Text(item.vodName)
                         .font(.system(size: 15, weight: .bold))
                         .foregroundColor(.white)
-                        .lineLimit(1)
+                        .lineLimit(1).truncationMode(.tail)
+                        .frame(maxWidth: narrow ? 180 : 320, alignment: .leading)
                         .shadow(color: .black.opacity(0.6), radius: 3)
                 }
                 Spacer()
@@ -411,32 +440,20 @@ struct PlayerScreen: View {
                 }
                 .buttonStyle(.plain)
             }
-            .padding(.horizontal, 26)
+            .padding(.horizontal, pad + 4)
 
             // 进度条：当前时间 + 细条 + 总时长
             if !item.isLive {
                 HStack(spacing: 12) {
                     Text(Self.fmt(scrubbing ? scrubValue : current))
                         .frame(width: 52, alignment: .leading)
-                    Slider(value: Binding(
-                        get: { scrubbing ? scrubValue : current },
-                        set: { scrubValue = $0 }),
-                           in: 0...max(total, 1)) { editing in
-                        scrubbing = editing
-                        if !editing {
-                            coordinator.seek(time: scrubValue)
-                            current = scrubValue
-                            scheduleHide()
-                        }
-                    }
-                    .tint(.white)
-                    .controlSize(.mini)
+                    progressBar
                     Text(Self.fmt(total))
                         .frame(width: 52, alignment: .trailing)
                 }
                 .font(.system(size: 12).monospacedDigit())
                 .foregroundColor(.white)
-                .padding(.horizontal, 26).padding(.top, 2)
+                .padding(.horizontal, pad + 4).padding(.top, 2)
             }
 
             // 底行：左暂停，右 原画/播放器/字幕/音轨
@@ -450,7 +467,7 @@ struct PlayerScreen: View {
                 }
                 .buttonStyle(.plain)
                 Spacer()
-                HStack(spacing: 30) {
+                HStack(spacing: narrow ? 16 : 30) {
                     // 原画 = 线路/画质选择（当前线路打勾）
                     Menu {
                         ForEach(Array(all.enumerated()), id: \.offset) { i, cand in
@@ -484,7 +501,7 @@ struct PlayerScreen: View {
                         .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 22).padding(.bottom, 12)
+            .padding(.horizontal, pad).padding(.bottom, 12)
             .shadow(color: .black.opacity(0.55), radius: 3)
         }
         .background(
@@ -500,6 +517,38 @@ struct PlayerScreen: View {
             .ignoresSafeArea()
             .allowsHitTesting(false)
         )
+        .frame(width: geo.size.width, height: geo.size.height)
+        }
+    }
+
+    /// 自绘细进度条：3pt 轨道 + 12pt 小钮（系统 Slider 钮在真机巨大，弃用）
+    private var progressBar: some View {
+        GeometryReader { geo in
+            let w = max(geo.size.width, 1)
+            let frac = total > 0
+                ? min(1, max(0, (scrubbing ? scrubValue : current) / total)) : 0
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.white.opacity(0.35)).frame(height: 3)
+                Capsule().fill(Color.white).frame(width: w * frac, height: 3)
+                Circle().fill(Color.white).frame(width: 12, height: 12)
+                    .offset(x: min(max(w * frac - 6, 0), w - 12))
+            }
+            .frame(height: 28)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { v in
+                    scrubbing = true
+                    let f = min(1, max(0, v.location.x / w))
+                    scrubValue = f * max(total, 0)
+                }
+                .onEnded { _ in
+                    scrubbing = false
+                    coordinator.seek(time: scrubValue)
+                    current = scrubValue
+                    scheduleHide()
+                })
+        }
+        .frame(height: 28)
     }
 
     private func ctrlIcon(_ name: String, action: @escaping () -> Void) -> some View {
@@ -991,9 +1040,20 @@ struct PlayerScreen: View {
     }
 
     private func applyOrientationSetting() {
-        // 点击播放直接横屏全屏（孟伟定，MiraPlay 同款），
-        // 不再等用户手动旋转；退出播放回竖屏（onDisappear）。
-        setOrientation(.landscapeRight)
+        // 点击播放直接横屏全屏（孟伟定，MiraPlay 同款）。
+        // AppDelegate 方向锁 + requestGeometryUpdate 双管；容器环境
+        // 拒绝系统旋转时，0.7 秒后仍竖屏则整页旋转兜底。
+        wantsLandscape = true
+        setOrientation(.landscape)
+        scheduleFallbackRotate()
+    }
+
+    private func scheduleFallbackRotate() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+            guard wantsLandscape else { return }
+            let b = UIScreen.main.bounds
+            if b.height > b.width { fallbackRotate = true }
+        }
     }
 
     private func updateNowPlaying() {
@@ -1031,15 +1091,32 @@ struct PlayerScreen: View {
     }
 
     private func toggleOrientation() {
-        let isLandscape = UIScreen.main.bounds.width > UIScreen.main.bounds.height
-        setOrientation(isLandscape ? .portrait : .landscapeRight)
+        wantsLandscape.toggle()
+        if wantsLandscape {
+            setOrientation(.landscape)
+            scheduleFallbackRotate()
+        } else {
+            fallbackRotate = false
+            setOrientation(.portrait)
+        }
         scheduleHide()
     }
 
     private func setOrientation(_ mask: UIInterfaceOrientationMask) {
-        guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene else { return }
+        // 先改方向锁，再请求几何更新；root 与已呈现 VC 都通知刷新
+        AppDelegate.orientationLock = mask
+        guard let scene = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene }).first else { return }
         scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
+        var vc = scene.keyWindow?.rootViewController
+        while let presented = vc?.presentedViewController { vc = presented }
+        vc?.setNeedsUpdateOfSupportedInterfaceOrientations()
         scene.keyWindow?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+        // 呈现动画中请求可能被吞，延迟再请求一次
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            guard AppDelegate.orientationLock == mask else { return }
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
+        }
     }
 
     static func fmt(_ t: Double) -> String {
