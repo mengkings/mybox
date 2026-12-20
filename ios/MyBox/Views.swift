@@ -546,15 +546,12 @@ struct PlayerScreen: View {
         .presentationDetents([.medium])
     }
 
-    /// select(track: some MediaPlayerTrack) 是不透明泛型，tracks 返回的是
-    /// [any MediaPlayerTrack] existential，不能直传；走泛型函数打开 existential。
-    private static func selectTrack<P: MediaPlayerProtocol, T: MediaPlayerTrack>(
-        player: P, track: T
-    ) {
-        player.select(track: track)
-    }
-
-    /// 音轨：KSPlayer tracks(mediaType:.audio) 真列表，点选 select(track:)
+    /// 音轨：KSPlayer tracks(mediaType:.audio) 真列表。
+    /// 2.3.4 的 select(track: some MediaPlayerTrack) 不能直接接 tracks 返回的
+    /// existential，Swift 5 语言模式下泛型 helper 也不能可靠隐式打开两个
+    /// existential。FFmpeg 内核把 player/track 都 cast 到公开具体类后调用
+    /// select，保留其 seek/flush；系统内核按其 select 实现逐条写 isEnabled
+    ///（MediaPlayerTrack.isEnabled 在 2.3.4 是 { get set }）。
     private func loadAudioTracks() {
         let tracks = coordinator.playerLayer?.player.tracks(mediaType: .audio) ?? []
         audioNames = tracks.enumerated().map { i, tr in
@@ -578,9 +575,15 @@ struct PlayerScreen: View {
                         Button {
                             let tracks = coordinator.playerLayer?.player
                                 .tracks(mediaType: .audio) ?? []
-                            if tracks.indices.contains(i),
-                               let player = coordinator.playerLayer?.player {
-                                Self.selectTrack(player: player, track: tracks[i])
+                            if tracks.indices.contains(i) {
+                                if let player = coordinator.playerLayer?.player as? KSMEPlayer,
+                                   let track = tracks[i] as? FFmpegAssetTrack {
+                                    player.select(track: track)
+                                } else {
+                                    for (j, track) in tracks.enumerated() {
+                                        track.isEnabled = j == i
+                                    }
+                                }
                                 audioSelected = i
                             }
                             showAudio = false
