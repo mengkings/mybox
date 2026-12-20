@@ -200,9 +200,9 @@ struct API {
             }
             // home 与 homeVod 并行发，不再等 home 空了才串行补
             async let homeTask = spiderCMS(site: site, action: "home", body: ["filter": true])
-            async let vodTask = try? await spiderCMS(site: site, action: "homeVod", body: [:])
+            let vodTask = Task { try? await spiderCMS(site: site, action: "homeVod", body: [:]) }
             var resp = try await homeTask
-            if resp.list.isEmpty, let vod = await vodTask {
+            if resp.list.isEmpty, let vod = await vodTask.value {
                 resp.list = vod.list
             }
             return resp
@@ -213,9 +213,10 @@ struct API {
         if let t = typeId, !t.isEmpty { q["t"] = t }
         // detail（带海报）与 list（带分类）并行，不串行等
         async let detailTask = cms(site: site, query: q)
-        async let listTask: CMSResponse? = page == 1 ? (try? await cms(site: site, query: ["ac": "list", "pg": "1"])) : nil
+        let listTask: Task<CMSResponse?, Never>? = page == 1
+            ? Task { try? await cms(site: site, query: ["ac": "list", "pg": "1"]) } : nil
         var resp = try await detailTask
-        if resp.class.isEmpty, let listResp = await listTask {
+        if resp.class.isEmpty, let listTask, let listResp = await listTask.value {
             resp.class = listResp.class
         }
         return resp
@@ -234,7 +235,7 @@ struct API {
             // 各站 detail 入参不一：三种入参并行竞速，先出详情的赢，
             // 不再串行逐个等失败；全失败抛具体错误。
             let bodies: [[String: Any]] = [["id": [vodId]], ["id": vodId], ["ids": [vodId]]]
-            return try await withTaskGroup(of: (Vod?, Error?).self) { group in
+            return try await withThrowingTaskGroup(of: (Vod?, Error?).self) { group in
                 for body in bodies {
                     group.addTask {
                         do {
@@ -304,10 +305,10 @@ struct API {
     static func loadLive(_ urlString: String) async throws -> [LiveChannel] {
         // txt 与同名 m3u（台标表）并行拉，不串行
         async let mainTask = fetchData(urlString)
-        async let m3uTask: Data? = urlString.hasSuffix(".txt")
-            ? (try? fetchData(String(urlString.dropLast(4)) + ".m3u")) : nil
+        let m3uTask: Task<Data?, Never>? = urlString.hasSuffix(".txt")
+            ? Task { try? await fetchData(String(urlString.dropLast(4)) + ".m3u") } : nil
         let data = try await mainTask
-        let m3uData = await m3uTask
+        let m3uData: Data? = await m3uTask?.value ?? nil
         guard let text = String(data: data, encoding: .utf8) else { throw APIError.badData }
         if text.contains("#EXTM3U") {
             return mergeChannels(parseM3U(text).map { ch in

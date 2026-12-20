@@ -191,7 +191,7 @@ final class Store: ObservableObject {
     private static func configCacheURL(for source: String) -> URL {
         let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         let key = source.unicodeScalars.reduce(5381) { ($0 &* 33) &+ Int($1.value) }
-        return dir.appendingPathComponent("config-cache-\(abs(key)).json")
+        return dir.appendingPathComponent("config-cache-\(abs(key % 1_000_000_007)).json")
     }
     static func cachedConfig(for source: String) -> TVBoxConfig? {
         guard let data = try? Data(contentsOf: configCacheURL(for: source)) else { return nil }
