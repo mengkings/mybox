@@ -127,7 +127,7 @@ struct PlayerScreen: View {
     @State private var lastTap: (time: Date, loc: CGPoint)?
     @State private var pendingTap: Task<Void, Never>?
     @State private var skippedIntroFor = ""
-    @State private var skippedOutroFor = 
+    @State private var skippedOutroFor = ""
     @State private var showEpisodes = false
     @State private var showLines = false
     @State private var episodeName: String = ""
