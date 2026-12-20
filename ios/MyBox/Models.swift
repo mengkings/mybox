@@ -50,6 +50,15 @@ struct Site: Codable, Identifiable, Hashable {
         searchable != 0 && !isConfigCenter
             && !name.replacingOccurrences(of: " ", with: "").hasPrefix("日期")
     }
+    /// 荐片/推荐类站（豆瓣|首页、豆瓣荐片等）：只有推荐列表、没有可播详情，
+    /// 点开按 MiraPlay 做法进搜索页按片名搜其他站，不直接进详情。
+    var isRecommendationOnly: Bool {
+        let n = name.replacingOccurrences(of: " ", with: "")
+        let k = key.lowercased()
+        return n.contains("荐片") || n.contains("荐影")
+            || (n.contains("豆瓣") && (n.contains("首页") || n.contains("推荐")))
+            || k.contains("douban") || k.contains("jianpian")
+    }
     var cleanName: String {
         name.replacingOccurrences(of: "┃", with: " ").trimmingCharacters(in: .whitespaces)
     }

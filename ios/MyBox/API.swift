@@ -106,7 +106,16 @@ struct API {
     // MARK: - 猫爪站（本地 Node 引擎）
 
     private static func loadCatConfig() async throws -> TVBoxConfig {
-        let data = try await fetchData("\(CatNodeEngine.baseURL)/config")
+        let data: Data
+        do {
+            data = try await fetchData("\(CatNodeEngine.baseURL)/config")
+        } catch {
+            // 端口可能刚回落直连（9988）或引擎还在起：探活校准后重试一次
+            guard await CatNodeEngine.waitReady(seconds: 10) else {
+                throw APIError.message("引擎连不上（127.0.0.1:9989 代理与 9988 直连均无响应，引擎未启动或已退出）：\(error.localizedDescription)。到设置看「引擎日志」，或加载失败页锤子清缓存重载")
+            }
+            data = try await fetchData("\(CatNodeEngine.baseURL)/config")
+        }
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let video = obj["video"] as? [String: Any],
               let rawSites = video["sites"] as? [[String: Any]] else {
@@ -131,9 +140,37 @@ struct API {
         return TVBoxConfig(sites: sites, lives: [])
     }
 
-    /// POST /spider/:key/:type/<action>，body 为 JSON，返回原始 Data
+    /// POST /spider/:key/:type/<action>，body 为 JSON，返回原始 Data。
+    /// 连不上/代理 502 时先探活校准端口（回落直连 9988）并等引擎就绪，
+    /// 自动重试一次；仍失败给具体原因，不再只报「无法连接服务器」。
     private static func spiderCall(site: Site, action: String,
                                    body: [String: Any]) async throws -> Data {
+        do {
+            return try await spiderCallOnce(site: site, action: action, body: body)
+        } catch let e as APIError {
+            // 502 = 代理在、后端没就绪/已死；等探活后重试一次
+            guard case .http(502, _) = e else { throw e }
+            guard await CatNodeEngine.waitReady(seconds: 8) else {
+                throw APIError.message("引擎后端未就绪（代理 9989 在、源服务没起来）：\(e.localizedDescription)。稍等几秒重试，或到设置看「引擎日志」")
+            }
+            return try await spiderCallOnce(site: site, action: action, body: body)
+        } catch {
+            // URLError 无法连接/超时/断开：引擎可能还在起或已回落直连 9988
+            guard await CatNodeEngine.waitReady(seconds: 10) else {
+                throw APIError.message("引擎连不上（127.0.0.1:9989 代理与 9988 直连均无响应，引擎未启动或已退出）：\(error.localizedDescription)。到设置看「引擎日志」，或加载失败页锤子清缓存重载")
+            }
+            do {
+                return try await spiderCallOnce(site: site, action: action, body: body)
+            } catch let e as APIError {
+                throw e
+            } catch {
+                throw APIError.message("引擎探活通但 \(action) 仍连不上（当前端口 \(CatNodeEngine.currentPort)）：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    private static func spiderCallOnce(site: Site, action: String,
+                                       body: [String: Any]) async throws -> Data {
         guard let url = URL(string: "\(CatNodeEngine.baseURL)\(site.api)/\(action)") else {
             throw APIError.badURL
         }

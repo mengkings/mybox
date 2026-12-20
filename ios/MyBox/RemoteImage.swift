@@ -34,7 +34,7 @@ struct RemoteImage: View {
         guard !s.isEmpty else { return nil }
         if s.hasPrefix("//") { s = "https:" + s }
         if s.hasPrefix("/imageProxy") || s.hasPrefix("/proxy") || s.hasPrefix("/spider") {
-            s = "http://127.0.0.1:9989" + s
+            s = CatNodeEngine.baseURL + s // 代理 9989 / 直连回落 9988，跟随引擎实际端口
         } else if s.hasPrefix("/") { s = "https://tyyswimg3.com" + s }
         if !s.hasPrefix("http") { s = "https://" + s }
         return URL(string: s.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? s)

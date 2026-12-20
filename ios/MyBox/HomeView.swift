@@ -269,6 +269,20 @@ struct HomeView: View {
         }
     }
 
+    /// 点开去向：荐片类站（豆瓣|首页等无详情）按 MiraPlay 进搜索页
+    /// 自动搜片名（左侧站源计数），其余站进详情。
+    @ViewBuilder
+    private func vodDestination(_ vod: Vod, autoplay: Bool = false) -> some View {
+        if let site = store.currentSite {
+            if site.isRecommendationOnly {
+                SearchView(initialKeyword: vod.vodName)
+            } else {
+                DetailView(site: site, vodId: vod.vodId, vodName: vod.vodName,
+                           autoplay: autoplay)
+            }
+        }
+    }
+
     private func metadataLine(_ vod: Vod) -> String {
         let parts = [vod.typeName, vod.vodYear, vod.vodArea, vod.vodRemarks]
             .filter { !$0.isEmpty }
@@ -280,7 +294,7 @@ struct HomeView: View {
         if let site = store.currentSite {
             HStack(spacing: 12) {
                 NavigationLink {
-                    DetailView(site: site, vodId: vod.vodId, vodName: vod.vodName, autoplay: true)
+                    vodDestination(vod, autoplay: true)
                 } label: {
                     Label("播放", systemImage: "play.fill")
                         .font(.headline)
@@ -291,7 +305,7 @@ struct HomeView: View {
                 .buttonStyle(.plain)
 
                 NavigationLink {
-                    DetailView(site: site, vodId: vod.vodId, vodName: vod.vodName)
+                    vodDestination(vod)
                 } label: {
                     Text("详情")
                         .font(.headline)
@@ -370,7 +384,7 @@ struct HomeView: View {
                     ForEach(row.vods) { vod in
                         NavigationLink {
                             if let site = store.currentSite {
-                                DetailView(site: site, vodId: vod.vodId, vodName: vod.vodName)
+                                vodDestination(vod)
                             }
                         } label: {
                             PosterCard(vod: vod, width: UIScreen.main.bounds.width / 3.4)
@@ -404,7 +418,7 @@ struct HomeView: View {
                 ForEach(vods) { vod in
                     NavigationLink {
                         if let site = store.currentSite {
-                            DetailView(site: site, vodId: vod.vodId, vodName: vod.vodName)
+                            vodDestination(vod)
                         }
                     } label: {
                         PosterCard(vod: vod)

@@ -22,7 +22,22 @@ import NodeMobile
 final class CatNodeEngine {
     static let shared = CatNodeEngine()
     static let port = 9989 // 监督代理端口；源服务直占 9988（写死端口的源也能起）
-    static var baseURL: String { "http://127.0.0.1:\(port)" }
+    /// 实际连的端口：正常走监督代理 9989；监督模式启动失败回落直连时
+    /// 代理已关、源自己占 9988——旧版 Swift 仍连 9989，报「无法连接
+    /// 服务器」。探活发现只有 9988 通时切过去（2.8.0 根因修复）。
+    private static var activePort = 9989
+    private static let portLock = NSLock()
+    static var baseURL: String {
+        portLock.lock(); defer { portLock.unlock() }
+        return "http://127.0.0.1:\(activePort)"
+    }
+    static var currentPort: Int {
+        portLock.lock(); defer { portLock.unlock() }
+        return activePort
+    }
+    private static func setActivePort(_ p: Int) {
+        portLock.lock(); activePort = p; portLock.unlock()
+    }
 
     private let lock = NSLock()
     private var startedSource: String?
@@ -139,6 +154,14 @@ final class CatNodeEngine {
             lock.unlock()
             if started == sourceURL {
                 if await Self.healthOK() { return }
+                // 引擎可能还在起/刚回落直连：等探活恢复，别直接报超时
+                if await Self.waitReady(seconds: 10) { return }
+                // 代理在、后端死了：监督层强制重跑当前源恢复
+                if await Self.proxyAlive() {
+                    Self.log("health 不通但代理在，强制重跑当前源恢复")
+                    try await switchSource(to: sourceURL, onPhase: onPhase, force: true)
+                    if await Self.waitReady(seconds: 10) { return }
+                }
                 throw EngineError.startTimeout
             }
             // 已有源在跑：同进程热换，不退 App
@@ -385,13 +408,43 @@ final class CatNodeEngine {
         throw EngineError.startTimeout
     }
 
-    static func healthOK() async -> Bool {
-        guard let url = URL(string: "\(baseURL)/health") else { return false }
+    private static func probe(port: Int, path: String) async -> Bool {
+        guard let url = URL(string: "http://127.0.0.1:\(port)\(path)") else { return false }
         var req = URLRequest(url: url, timeoutInterval: 0.6)
         req.cachePolicy = .reloadIgnoringLocalCacheData
         guard let (data, resp) = try? await URLSession.shared.data(for: req),
               (resp as? HTTPURLResponse)?.statusCode == 200 else { return false }
         return String(data: data, encoding: .utf8)?.contains("ok") == true
+    }
+
+    /// 监督代理是否活着（/__mybox/status 只有代理有，直连源没有）
+    static func proxyAlive() async -> Bool {
+        await probe(port: 9989, path: "/__mybox/status")
+    }
+
+    /// 探活并校准实际端口：9989 代理 health 通走代理；
+    /// 只有 9988 通说明回落直连，切 9988；都不通返回 false。
+    static func healthOK() async -> Bool {
+        if await probe(port: 9989, path: "/health") {
+            setActivePort(9989); return true
+        }
+        if await probe(port: 9988, path: "/health") {
+            if currentPort != 9988 {
+                log("探活：代理 9989 不通、源直连 9988 通，切换 baseURL 到 9988")
+            }
+            setActivePort(9988); return true
+        }
+        return false
+    }
+
+    /// 等引擎就绪（启动中/回落切换中）：轮询探活，通了返回 true。
+    static func waitReady(seconds: Double) async -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            if await healthOK() { return true }
+            try? await Task.sleep(nanoseconds: 300_000_000)
+        }
+        return await healthOK()
     }
 
     /// 监督层引导脚本：占 9988 做代理 + /__mybox/switch 热换源。

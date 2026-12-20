@@ -151,6 +151,8 @@ struct PlayerScreen: View {
     @State private var hideTask: Task<Void, Never>?
     @EnvironmentObject var store: Store
     @State private var danmaku: [DanmakuComment] = []
+    @State private var danmakuTask: Task<Void, Never>?
+    @State private var danmakuEpisode = ""
     @State private var lastSavedAt: Double = -10
     @State private var didSeekStart = false
 
@@ -220,10 +222,7 @@ struct PlayerScreen: View {
             applyOrientationSetting()
             updateNowPlaying()
             scheduleHide()
-            if DanmakuSettings.enabled, !item.isLive, !item.vodName.isEmpty {
-                Task { danmaku = await DanmakuService.fetch(title: item.vodName,
-                                                            episode: item.episodeName) }
-            }
+            reloadDanmaku(episode: item.episodeName)
         }
         .onChange(of: scenePhase) { phase in
             if phase == .background, PlayerSettings.autoPiP, isPlaying {
@@ -326,9 +325,9 @@ struct PlayerScreen: View {
                     }
                     Button {
                         UserDefaults.standard.set(!DanmakuSettings.enabled, forKey: "dm_enabled")
-                        if DanmakuSettings.enabled, danmaku.isEmpty, !item.vodName.isEmpty {
-                            Task { danmaku = await DanmakuService.fetch(title: item.vodName,
-                                                                        episode: item.episodeName) }
+                        if DanmakuSettings.enabled, danmaku.isEmpty {
+                            reloadDanmaku(episode: episodeName.isEmpty
+                                              ? item.episodeName : episodeName)
                         }
                         scheduleHide()
                     } label: {
@@ -476,8 +475,25 @@ struct PlayerScreen: View {
         index = i
     }
 
+    /// 按集重新匹配弹幕（换集/自动下一集都走这里）：先清旧弹幕，
+    /// 取消上一次匹配，回来时集名对不上就丢弃，不串集。
+    private func reloadDanmaku(episode: String) {
+        danmakuTask?.cancel()
+        danmaku = []
+        danmakuEpisode = episode
+        guard DanmakuSettings.enabled, !item.isLive, !item.vodName.isEmpty else { return }
+        let title = item.vodName
+        danmakuTask = Task {
+            let list = await DanmakuService.fetch(title: title, episode: episode)
+            if !Task.isCancelled, danmakuEpisode == episode {
+                danmaku = list
+            }
+        }
+    }
+
     private func playEpisode(_ ep: EpisodeOption) {
         episodeName = ep.name
+        reloadDanmaku(episode: ep.name)
         episodeCandidates = ep.candidates
         extra = []
         triedFallback = false
@@ -908,8 +924,15 @@ struct DetailView: View {
                 do {
                     vod = try await API.detail(site: site, vodId: vodId)
                 } catch {
-                    // 推荐站（如豆瓣荐片）无详情：按片名去其他站搜，第一条能出详情的接上
-                    vod = try await crossSiteDetail(originalError: error)
+                    // 猫爪站先等引擎探活恢复再重试本详情（启动中/回落直连
+                    // 时旧版直接报无法连接）；仍失败再跨站兜底。
+                    if site.isSpider, await CatNodeEngine.waitReady(seconds: 8),
+                       let retry = try? await API.detail(site: site, vodId: vodId) {
+                        vod = retry
+                    } else {
+                        // 推荐站（如豆瓣荐片）无详情：按片名去其他站搜，第一条能出详情的接上
+                        vod = try await crossSiteDetail(originalError: error)
+                    }
                 }
                 if let vod {
                     store.addHistory(vod.saved(site: effectiveSite))
