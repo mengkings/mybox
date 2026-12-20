@@ -65,7 +65,7 @@ struct RootView: View {
         .background(Color.miraBackground)
         .animation(.easeOut(duration: 0.55), value: showSplash)
         .task {
-            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            try? await Task.sleep(nanoseconds: 700_000_000)
             launchSplashDone = true
         }
         .sheet(isPresented: $showResetSource) {

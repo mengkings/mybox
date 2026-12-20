@@ -19,6 +19,9 @@ final class Store: ObservableObject {
     @Published var configError: String?
     /// 启动页状态文字（正在对比 MD5 / 正在下载文件…），加载源时实时更新
     @Published var loadPhase: String = ""
+    /// 新配置刷新完成计数：首页据此在引擎就绪后自动重拉数据
+    @Published var configFreshCount = 0
+    private var refreshingConfig = false
     /// 搜索历史（胶囊展示，可清空）
     @Published var searchHistory: [String] = []
     /// 搜索时关掉的站 key（筛选站源开关，持久化）
@@ -36,6 +39,10 @@ final class Store: ObservableObject {
         }
         searchHistory = UserDefaults.standard.stringArray(forKey: "searchHistory") ?? []
         disabledSearchSites = Set(UserDefaults.standard.stringArray(forKey: "disabledSearchSites") ?? [])
+        // 冷启动同步读缓存站点表：首帧就有 config，启动页只亮图标动画
+        if !configURL.isEmpty, let cached = Self.cachedConfig(for: configURL) {
+            config = cached
+        }
         // 老版本已填的当前源补进历史，不丢
         if !configURL.isEmpty, !sourceHistory.contains(where: { $0.url == configURL }) {
             sourceHistory.insert(SavedSource(name: Self.guessName(configURL), url: configURL), at: 0)
@@ -164,6 +171,22 @@ final class Store: ObservableObject {
             config = cached
             if currentSite == nil, let first = supportedSites.first { siteKey = first.key }
         }
+        // 有缓存：后台刷新引擎/配置，立即返回让首页先可操作；
+        // 刷新完 configFreshCount+1，首页自动重拉数据。
+        if config != nil {
+            if !refreshingConfig {
+                refreshingConfig = true
+                Task { [weak self] in
+                    await self?.refreshConfig()
+                    self?.refreshingConfig = false
+                }
+            }
+            return
+        }
+        await refreshConfig()
+    }
+
+    private func refreshConfig() async {
         loadingConfig = true
         configError = nil
         loadPhase = CatNodeEngine.isCatSource(configURL) ? "正在对比 index.js.md5" : "正在下载 config.json"
@@ -172,6 +195,7 @@ final class Store: ObservableObject {
                 self?.loadPhase = phase
             }
             config = fresh
+            configFreshCount += 1
             Self.cacheConfig(fresh, for: configURL)
             // 一次性迁移：旧默认站（电影天堂/天涯，CDN 常拦截）换到验通的百度采集
             if !UserDefaults.standard.bool(forKey: "playFixV2") {

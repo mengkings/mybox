@@ -177,6 +177,15 @@ final class CatNodeEngine {
         let fileName = Self.scriptFileName(for: sourceURL)
         let scriptFile = dir.appendingPathComponent(fileName)
 
+        // 本地已有脚本：立即用它启动引擎（不等网络 MD5 对比，冷启动省
+        // 0.5~3 秒）；MD5 对比+更新下载放后台，变了再热切换到新版。
+        if let local = try? Data(contentsOf: scriptFile), local.count > 100 {
+            Self.log("本地脚本先启动，后台对比 MD5 \(fileName)")
+            Task { [weak self] in
+                await self?.backgroundUpdateCheck(sourceURL: sourceURL, fileName: fileName)
+            }
+            return fileName
+        }
         var scriptURL = sourceURL.trimmingCharacters(in: .whitespaces)
         let isMD5 = scriptURL.lowercased().hasSuffix(".md5")
         let displayName = URL(string: scriptURL)?.lastPathComponent ?? "index.js"
@@ -222,6 +231,47 @@ final class CatNodeEngine {
             try data.write(to: scriptFile)
         }
         return fileName
+    }
+
+    /// 后台 MD5 对比：脚本变了下载新版并热切换，不挡启动。
+    private func backgroundUpdateCheck(sourceURL: String, fileName: String) async {
+        var scriptURL = sourceURL.trimmingCharacters(in: .whitespaces)
+        guard scriptURL.lowercased().hasSuffix(".md5") else { return }
+        guard let md5Data = try? await API.fetchData(scriptURL, timeout: 8),
+              let text = String(data: md5Data, encoding: .utf8),
+              let remote = Self.firstMD5(in: text) else { return }
+        let scriptFile = Self.workDir.appendingPathComponent(fileName)
+        guard let local = try? Data(contentsOf: scriptFile) else { return }
+        let localMD5 = Insecure.MD5.hash(data: local)
+            .map { String(format: "%02x", $0) }.joined()
+        guard localMD5 != remote else {
+            Self.log("后台 MD5 对比：已是最新")
+            return
+        }
+        scriptURL = String(scriptURL.dropLast(4))
+        guard let data = try? await API.fetchData(scriptURL, timeout: 30),
+              data.count > 100 else { return }
+        // 写到临时名再热切换，避免覆盖正在 require 的文件
+        let newName = fileName.replacingOccurrences(of: ".js", with: "-new.js")
+        let newFile = Self.workDir.appendingPathComponent(newName)
+        guard (try? data.write(to: newFile)) != nil else { return }
+        Self.log("后台发现新版脚本，热切换 \(newName)")
+        // 等引擎就绪再切（首启可能还在 boot）
+        for _ in 0..<200 {
+            if await Self.healthOK() { break }
+            try? await Task.sleep(nanoseconds: 300_000_000)
+        }
+        if let url = URL(string: "\(Self.baseURL)/__mybox/switch") {
+            var req = URLRequest(url: url, timeoutInterval: 150)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? JSONSerialization.data(
+                withJSONObject: ["file": newName, "force": true])
+            _ = try? await URLSession.shared.data(for: req)
+            // 切完把新版落回正式文件名，下次冷启动直接用
+            try? FileManager.default.removeItem(at: scriptFile)
+            try? FileManager.default.copyItem(at: newFile, to: scriptFile)
+        }
     }
 
     /// 清缓存后强制重加载当前源：重新下载脚本，监督层同进程重跑该源。
@@ -321,12 +371,12 @@ final class CatNodeEngine {
         thread.name = "catvod-node"
         thread.start()
 
-        for i in 0..<800 {
+        for i in 0..<1500 {
             if await Self.healthOK() {
-                Self.log("健康检查通过，引擎就绪（约 \(Double(i) * 0.15) 秒）")
+                Self.log("健康检查通过，引擎就绪（约 \(Double(i) * 0.08) 秒）")
                 return
             }
-            try await Task.sleep(nanoseconds: 150_000_000)
+            try await Task.sleep(nanoseconds: 80_000_000)
         }
         Self.log("启动超时 120 秒，health 未通")
         throw EngineError.startTimeout
@@ -334,7 +384,7 @@ final class CatNodeEngine {
 
     static func healthOK() async -> Bool {
         guard let url = URL(string: "\(baseURL)/health") else { return false }
-        var req = URLRequest(url: url, timeoutInterval: 2)
+        var req = URLRequest(url: url, timeoutInterval: 0.6)
         req.cachePolicy = .reloadIgnoringLocalCacheData
         guard let (data, resp) = try? await URLSession.shared.data(for: req),
               (resp as? HTTPURLResponse)?.statusCode == 200 else { return false }
@@ -393,7 +443,7 @@ final class CatNodeEngine {
     }
     function health(port) {
       return new Promise((resolve) => {
-        const r = http.get({ host: '127.0.0.1', port, path: '/health', timeout: 1500 },
+        const r = http.get({ host: '127.0.0.1', port, path: '/health', timeout: 250 },
           (resp) => {
             let d = '';
             resp.on('data', (c) => { d += c; });
@@ -409,12 +459,18 @@ final class CatNodeEngine {
         if (port) {
           if (await health(port)) return port;
         } else {
-          for (let p = PROXY_PORT + 1; p <= PROXY_PORT + 80; p++) {
-            if (p === exclude) continue;
-            if (await health(p)) return p;
+          // 并行扫后端端口（旧版逐个串行、每口等超时，最坏几十秒）
+          const ports = [];
+          for (let p = PROXY_PORT + 1; p <= PROXY_PORT + 40; p++) {
+            if (p !== exclude) ports.push(p);
           }
+          const hit = await Promise.any(ports.map(async (p) => {
+            if (await health(p)) return p;
+            throw new Error('no');
+          })).catch(() => 0);
+          if (hit) return hit;
         }
-        await sleep(400);
+        await sleep(80);
       }
       return 0;
     }

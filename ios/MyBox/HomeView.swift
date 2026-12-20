@@ -66,8 +66,13 @@ struct HomeView: View {
                 PushView()
             }
             .task {
-                if store.config == nil { await store.loadConfig() }
+                // 配置/引擎后台加载，不挡首页；数据先拉（采集站立即可用，
+                // 猫爪站等引擎就绪后由 configFreshCount 触发重拉）
+                Task { await store.loadConfig() }
                 if vods.isEmpty { await reload() }
+            }
+            .onChange(of: store.configFreshCount) { _, _ in
+                Task { await reload() }
             }
             .onChange(of: store.currentSite?.key) { _, newKey in
                 guard let newKey, newKey != loadedSiteKey else { return }
@@ -438,7 +443,9 @@ struct HomeView: View {
                 await loadRows(site: site, token: token)
             }
         } catch {
-            if token == loadToken { self.error = error.localizedDescription }
+            if token == loadToken, !store.loadingConfig {
+                self.error = error.localizedDescription
+            }
         }
         if token == loadToken { loading = false }
     }
