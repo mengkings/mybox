@@ -45,7 +45,7 @@ struct RootView: View {
     @State private var showLive = false
     /// 底栏拖动中的胶囊位置（0~2 小数），nil=停在选中位
     @State private var dragPos: CGFloat? = nil
-    /// 启动先亮约 1 秒图标动画，再进首页（源没加载完则继续盖着显示状态）
+    /// 启动 Logo 突出亮 1.6 秒带特效，再进首页（源没加载完则继续盖着显示状态）
     @State private var launchSplashDone = false
     private var showSplash: Bool {
         !launchSplashDone || (!store.configURL.isEmpty && store.config == nil)
@@ -80,7 +80,7 @@ struct RootView: View {
         .background(Color.miraBackground)
         .animation(.easeOut(duration: 0.55), value: showSplash)
         .task {
-            try? await Task.sleep(nanoseconds: 700_000_000)
+            try? await Task.sleep(nanoseconds: 1_600_000_000)
             launchSplashDone = true
         }
         .sheet(isPresented: $showResetSource) {
@@ -94,25 +94,26 @@ struct RootView: View {
     /// 玻璃底栏：选中胶囊在玻璃条内滑动，拖动时跟随手指、图标按
     /// 距离渐变变蓝，松手吸附到最近一格并切换（MiraPlay 视频同款）。
     private var floatingBar: some View {
-        let itemW: CGFloat = 76
-        let barH: CGFloat = 58
+        let itemW: CGFloat = 92
+        let barH: CGFloat = 68
         let pos = dragPos ?? CGFloat(tab)
         return ZStack(alignment: .leading) {
             // 选中胶囊（滑动变色层）
             Capsule()
-                .fill(Color.white.opacity(0.55))
+                .fill(Color.white.opacity(0.72))
                 .overlay(Capsule().stroke(Color.white.opacity(0.65), lineWidth: 0.8))
                 .shadow(color: .black.opacity(0.10), radius: 8, y: 2)
-                .frame(width: itemW, height: barH - 10)
-                .offset(x: 5 + pos * itemW, y: 5)
+                .frame(width: itemW + 14, height: barH - 8)
+                .offset(x: 5 + pos * itemW - 7, y: 4)
+                .scaleEffect(dragPos == nil ? 1 : 1.06)
             HStack(spacing: 0) {
                 ForEach(Array(tabs.enumerated()), id: \.offset) { i, item in
                     // 距胶囊越近越蓝（拖动中实时变色）
                     let closeness = max(0, 1 - abs(pos - CGFloat(i)))
-                    VStack(spacing: 2) {
+                    VStack(spacing: 3) {
                         Image(systemName: item.icon)
-                            .font(.system(size: 20, weight: .semibold))
-                        Text(item.title).font(.system(size: 10, weight: .medium))
+                            .font(.system(size: 26, weight: .semibold))
+                        Text(item.title).font(.system(size: 11, weight: .medium))
                     }
                     .frame(width: itemW, height: barH)
                     .foregroundColor(Color(
@@ -121,7 +122,7 @@ struct RootView: View {
                         blue: 0.95 * closeness + 0.28 * (1 - closeness)))
                     .contentShape(Rectangle())
                     .onTapGesture {
-                        withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) {
                             tab = i
                         }
                     }
@@ -134,7 +135,7 @@ struct RootView: View {
         .shadow(color: .black.opacity(0.16), radius: 20, y: 8)
         .padding(.bottom, 8)
         .gesture(
-            DragGesture(minimumDistance: 6)
+            DragGesture(minimumDistance: 0)
                 .onChanged { v in
                     // 手指位置换算成胶囊位置，夹在 0~2
                     let x = v.location.x - 5 - itemW / 2
@@ -142,7 +143,7 @@ struct RootView: View {
                 }
                 .onEnded { _ in
                     let target = Int((dragPos ?? CGFloat(tab)).rounded())
-                    withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) {
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) {
                         tab = min(2, max(0, target))
                         dragPos = nil
                     }
@@ -176,8 +177,8 @@ struct SplashView: View {
                 Image("SplashIcon")
                     .resizable()
                     .scaledToFit()
-                    .frame(width: 148, height: 148)
-                    .clipShape(RoundedRectangle(cornerRadius: 34))
+                    .frame(width: 176, height: 176)
+                    .clipShape(RoundedRectangle(cornerRadius: 40))
                     .overlay {
                         // 光泽斜扫过图标
                         LinearGradient(
@@ -187,7 +188,7 @@ struct SplashView: View {
                             .rotationEffect(.degrees(18))
                             .offset(x: glossSweep ? 150 : -150)
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 34))
+                    .clipShape(RoundedRectangle(cornerRadius: 40))
                     .shadow(color: .black.opacity(0.16), radius: 20, y: 8)
                     .scaleEffect(iconIn ? 1 : 0.55)
                     .scaleEffect(breathing ? 1.045 : 1)

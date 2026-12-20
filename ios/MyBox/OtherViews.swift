@@ -236,11 +236,8 @@ struct SearchView: View {
                 }
                 Divider()
                 if searching && results.isEmpty {
-                    VStack(spacing: 12) {
-                        ProgressView()
-                        Text("正在搜全部 \(totalSiteCount) 个站点（已完成 \(completedSiteCount)）…")
-                            .font(.subheadline).foregroundColor(.gray)
-                    }
+                    ProgressView()
+                        .controlSize(.large)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if results.isEmpty {
                     if searched {
@@ -530,7 +527,7 @@ struct SearchView: View {
         // @MainActor 后每站回来都触发重绘，边搜边出真生效。
         func runPass(keyword: String, expanded: Bool) async {
             completedSiteCount = 0
-            let maxConcurrent = 16
+            let maxConcurrent = 24
             await withTaskGroup(of: (Site, [Vod]).self) { group in
                 var index = 0
                 func addNext() {
