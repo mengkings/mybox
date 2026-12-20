@@ -179,9 +179,10 @@ final class CatNodeEngine {
 
         var scriptURL = sourceURL.trimmingCharacters(in: .whitespaces)
         let isMD5 = scriptURL.lowercased().hasSuffix(".md5")
+        let displayName = URL(string: scriptURL)?.lastPathComponent ?? "index.js"
         var cacheFresh = false
         if isMD5 {
-            await onPhase("正在对比 MD5")
+            await onPhase("正在对比 \(displayName)")
             if let md5Data = try? await API.fetchData(scriptURL),
                let text = String(data: md5Data, encoding: .utf8),
                let remote = Self.firstMD5(in: text),
@@ -194,13 +195,24 @@ final class CatNodeEngine {
             scriptURL = String(scriptURL.dropLast(4))
         }
         if cacheFresh {
-            await onPhase("文件已是最新，正在启动引擎")
+            await onPhase("\(displayName) 已是最新，正在启动引擎")
             Self.log("脚本缓存未变，跳过下载 \(fileName)")
         } else {
-            await onPhase("正在下载文件")
+            let jsName = URL(string: scriptURL)?.lastPathComponent ?? "index.js"
+            await onPhase("正在下载 \(jsName)")
             let data: Data
             do {
-                data = try await API.fetchData(scriptURL)
+                // 带大小显示：正在下载 index.js (9.1M)，总大小未知时显示已下量
+                var lastShown = ""
+                data = try await API.fetchDataProgress(scriptURL) { received, total in
+                    let bytes = total > 0 ? total : received
+                    let text = String(format: "正在下载 %@ (%.1fM)",
+                                      jsName, Double(bytes) / 1_000_000)
+                    if text != lastShown {
+                        lastShown = text
+                        Task { @MainActor in onPhase(text) }
+                    }
+                }
             } catch {
                 Self.log("脚本下载失败: \(error.localizedDescription)")
                 throw EngineError.downloadFailed(error.localizedDescription)

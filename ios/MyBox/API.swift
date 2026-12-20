@@ -24,6 +24,23 @@ struct API {
         return data
     }
 
+    /// 带大小回调的下载：onSize(已下字节, 总字节[未知为-1])，
+    /// 启动页显示「正在下载 index.js (9.1M)」用。
+    static func fetchDataProgress(_ urlString: String,
+                                  onSize: @escaping (Int64, Int64) -> Void) async throws -> Data {
+        guard let url = URL(string: urlString) else { throw APIError.badURL }
+        var req = URLRequest(url: url, timeoutInterval: 60)
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+        let delegate = ProgressDelegate(onSize: onSize)
+        let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        return try await withCheckedThrowingContinuation { cont in
+            delegate.continuation = cont
+            session.dataTask(with: req).resume()
+        }
+    }
+
+
     static func loadConfig(_ urlString: String,
                            onPhase: @MainActor @escaping (String) -> Void = { _ in })
         async throws -> TVBoxConfig {
@@ -34,7 +51,7 @@ struct API {
             await onPhase("正在加载站点")
             return try await loadCatConfig()
         }
-        await onPhase("正在下载文件")
+        await onPhase("正在下载 \(URL(string: urlString)?.lastPathComponent ?? "config.json")")
         let data = try await fetchData(urlString)
         // 配置里可能带 // 注释，粗清理
         if let cfg = try? JSONDecoder().decode(TVBoxConfig.self, from: data) { return cfg }
@@ -319,5 +336,28 @@ struct API {
             }
         }
         return channels
+    }
+}
+private final class ProgressDelegate: NSObject, URLSessionDataDelegate {
+    let onSize: (Int64, Int64) -> Void
+    var continuation: CheckedContinuation<Data, Error>?
+    private var data = Data()
+    private var total: Int64 = -1
+    init(onSize: @escaping (Int64, Int64) -> Void) { self.onSize = onSize }
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask,
+                    didReceive response: URLResponse,
+                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        total = response.expectedContentLength
+        onSize(0, total)
+        completionHandler(.allow)
+    }
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive chunk: Data) {
+        data.append(chunk)
+        onSize(Int64(data.count), total)
+    }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let error { continuation?.resume(throwing: error) }
+        else { continuation?.resume(returning: data) }
+        continuation = nil
     }
 }

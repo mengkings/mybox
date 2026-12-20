@@ -141,7 +141,7 @@ final class Store: ObservableObject {
         configError = nil
         if CatNodeEngine.isCatSource(configURL) {
             loadingConfig = true
-            loadPhase = "正在对比 MD5"
+            loadPhase = "正在对比 index.js.md5"
             do {
                 try await CatNodeEngine.shared.forceReload(configURL) { [weak self] phase in
                     self?.loadPhase = phase
@@ -160,7 +160,7 @@ final class Store: ObservableObject {
         guard !configURL.isEmpty else { return }
         loadingConfig = true
         configError = nil
-        loadPhase = CatNodeEngine.isCatSource(configURL) ? "正在对比 MD5" : "正在下载文件"
+        loadPhase = CatNodeEngine.isCatSource(configURL) ? "正在对比 index.js.md5" : "正在下载 config.json"
         do {
             config = try await API.loadConfig(configURL) { [weak self] phase in
                 self?.loadPhase = phase
