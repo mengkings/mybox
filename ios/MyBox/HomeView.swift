@@ -113,8 +113,11 @@ struct HomeView: View {
         ZStack(alignment: .bottom) {
             if heroVods.isEmpty {
                 ZStack {
-                    LinearGradient(colors: [Color(white: 0.88), Color(white: 0.78)],
-                                   startPoint: .top, endPoint: .bottom)
+                    LinearGradient(stops: [
+                        .init(color: Color(white: 0.88), location: 0),
+                        .init(color: Color(white: 0.82), location: 0.7),
+                        .init(color: Color.miraBackground, location: 1),
+                    ], startPoint: .top, endPoint: .bottom)
                     if loading {
                         ProgressView()
                     } else {
@@ -136,11 +139,11 @@ struct HomeView: View {
                     HStack(spacing: 7) {
                         ForEach(heroVods.indices, id: \.self) { i in
                             Circle()
-                                .fill(i == heroIndex ? Color.white : Color.white.opacity(0.4))
+                                .fill(i == heroIndex ? Color.black.opacity(0.65) : Color.black.opacity(0.2))
                                 .frame(width: 7, height: 7)
                         }
                     }
-                    .padding(.bottom, 14)
+                    .padding(.bottom, 26)
                     .allowsHitTesting(false)
                 }
             }
@@ -206,17 +209,20 @@ struct HomeView: View {
 
     private func heroPage(_ vod: Vod) -> some View {
         ZStack(alignment: .bottom) {
-            RemoteImage(urlString: vod.vodPic)
+            HeroBackdrop(vod: vod)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
 
+            // 底部渐隐到页面浅色底，与下方分类栏无硬边衔接
             LinearGradient(
                 stops: [
                     .init(color: .black.opacity(0.32), location: 0),
                     .init(color: .clear, location: 0.3),
                     .init(color: .clear, location: 0.42),
-                    .init(color: .black.opacity(0.68), location: 0.78),
-                    .init(color: .black.opacity(0.92), location: 1),
+                    .init(color: .black.opacity(0.62), location: 0.72),
+                    .init(color: .black.opacity(0.38), location: 0.86),
+                    .init(color: Color.miraBackground.opacity(0.85), location: 0.96),
+                    .init(color: Color.miraBackground, location: 1),
                 ],
                 startPoint: .top, endPoint: .bottom)
 
@@ -249,7 +255,7 @@ struct HomeView: View {
                     .padding(.top, 6)
             }
             .padding(.horizontal, 24)
-            .padding(.bottom, 42)
+            .padding(.bottom, 76)
             .frame(maxWidth: .infinity)
         }
     }
@@ -574,5 +580,28 @@ struct EmptySourceView: View {
     static func defaultName(for url: String) -> String {
         if url.contains(".md5") { return "猫爪源" }
         return URL(string: url)?.host ?? "自定义源"
+    }
+}
+
+/// Hero 背景：优先豆瓣高清剧照/海报大图填满；
+/// 查不到高清图时采集站小海报不拉伸（fit 居中）+ 同图模糊底衬，避免糊成一片。
+private struct HeroBackdrop: View {
+    let vod: Vod
+    @State private var hdURL: String?
+
+    var body: some View {
+        ZStack {
+            RemoteImage(urlString: vod.vodPic, placeholderIcon: false)
+                .blur(radius: 28)
+                .overlay(Color.black.opacity(0.25))
+            if let hdURL {
+                RemoteImage(urlString: hdURL, placeholderIcon: false)
+            } else {
+                RemoteImage(urlString: vod.vodPic, placeholderIcon: false, contentMode: .fit)
+            }
+        }
+        .task(id: vod.vodId) {
+            hdURL = await HeroArtwork.fetch(title: vod.vodName, year: vod.vodYear)
+        }
     }
 }

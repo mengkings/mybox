@@ -6,6 +6,7 @@ import UIKit
 struct RemoteImage: View {
     let urlString: String
     var placeholderIcon: Bool = true
+    var contentMode: ContentMode = .fill
     @State private var image: UIImage?
 
     var body: some View {
@@ -14,7 +15,7 @@ struct RemoteImage: View {
         Color.clear
             .overlay {
                 if let image {
-                    Image(uiImage: image).resizable().scaledToFill()
+                    Image(uiImage: image).resizable().aspectRatio(contentMode: contentMode)
                 } else {
                     Rectangle().fill(Color(white: 0.15))
                         .overlay(placeholderIcon

@@ -33,7 +33,7 @@ enum CastPhotos {
         return result
     }
 
-    private static func get(_ urlString: String) async -> [String: Any]? {
+    static func get(_ urlString: String) async -> [String: Any]? {
         guard let url = URL(string: urlString) else { return nil }
         var req = URLRequest(url: url, timeoutInterval: 12)
         req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
@@ -76,10 +76,67 @@ enum CastPhotos {
         return out
     }
 
-    private static func yearMatch(_ target: [String: Any], _ year: String) -> Bool {
+    static func yearMatch(_ target: [String: Any], _ year: String) -> Bool {
         guard !year.isEmpty else { return false }
         if let y = target["year"] as? String { return y == year }
         if let y = target["year"] as? Int { return String(y) == year }
         return false
+    }
+}
+
+/// Hero 高清图：豆瓣剧照大图（横版优先，large 约 1600 宽），
+/// 其次豆瓣海报大图（1080 宽）；查不到返回 nil，界面回落采集站海报+模糊底衬。
+enum HeroArtwork {
+    private static var cache: [String: String] = [:]
+    private static let lock = NSLock()
+
+    static func fetch(title: String, year: String) async -> String? {
+        let key = CastPhotos.norm(title) + "|" + year
+        lock.lock()
+        if let hit = cache[key] { lock.unlock(); return hit.isEmpty ? nil : hit }
+        lock.unlock()
+        let result = await fetchRemote(title: title, year: year) ?? ""
+        lock.lock(); cache[key] = result; lock.unlock()
+        return result.isEmpty ? nil : result
+    }
+
+    private static func fetchRemote(title: String, year: String) async -> String? {
+        let cleanTitle = title.trimmingCharacters(in: .whitespaces)
+        guard !cleanTitle.isEmpty,
+              let q = cleanTitle.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let search = await CastPhotos.get("https://m.douban.com/rexxar/api/v2/search/subjects?q=\(q)&type=movie"),
+              let subjects = search["subjects"] as? [String: Any],
+              let items = subjects["items"] as? [[String: Any]]
+        else { return nil }
+        let targets: [[String: Any]] = items.compactMap { $0["target"] as? [String: Any] }
+            .filter { (($0["id"] as? String) ?? "").allSatisfy(\.isNumber) && !(($0["id"] as? String) ?? "").isEmpty }
+        guard !targets.isEmpty else { return nil }
+        let picked = targets.first { CastPhotos.norm(($0["title"] as? String) ?? "") == CastPhotos.norm(cleanTitle) && CastPhotos.yearMatch($0, year) }
+            ?? targets.first { CastPhotos.norm(($0["title"] as? String) ?? "") == CastPhotos.norm(cleanTitle) }
+            ?? targets.first { CastPhotos.yearMatch($0, year) }
+            ?? targets[0]
+        guard let id = picked["id"] as? String else { return nil }
+        // 剧照：横版大图优先（宽>=1000 且宽>高），其次任意大图
+        if let photosObj = await CastPhotos.get("https://m.douban.com/rexxar/api/v2/movie/\(id)/photos?count=20"),
+           let photos = photosObj["photos"] as? [[String: Any]] {
+            var bestAny: String?
+            for photo in photos {
+                guard let large = (photo["image"] as? [String: Any])?["large"] as? [String: Any],
+                      let url = large["url"] as? String, !url.isEmpty else { continue }
+                let w = (large["width"] as? Int) ?? 0
+                let h = (large["height"] as? Int) ?? 0
+                if w >= 1000 && w > h { return url }
+                if bestAny == nil && w >= 1000 { bestAny = url }
+            }
+            if let bestAny { return bestAny }
+        }
+        // 海报大图兜底（cover.image.large，约 1080 宽）
+        if let detail = await CastPhotos.get("https://m.douban.com/rexxar/api/v2/movie/\(id)"),
+           let cover = detail["cover"] as? [String: Any],
+           let large = (cover["image"] as? [String: Any])?["large"] as? [String: Any],
+           let url = large["url"] as? String, !url.isEmpty {
+            return url
+        }
+        return nil
     }
 }

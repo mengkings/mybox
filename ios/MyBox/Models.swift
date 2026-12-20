@@ -134,17 +134,17 @@ struct Vod: Decodable, Identifiable, Hashable {
         guard let r = rating else { return nil }
         return String(format: "%.1f", r)
     }
-    /// 首页 Hero 两行简介：优先 vod_blurb，其次 vod_content，去标签压空白
+    /// 首页 Hero 两行简介：优先 vod_blurb，其次 vod_content，去标签、解码 HTML 实体、压空白
     var synopsis: String {
         let raw = vodBlurb.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? cleanContent : vodBlurb
-        return raw
+        return raw.htmlDecoded
             .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
             .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
     var cleanContent: String {
-        vodContent
+        vodContent.htmlDecoded
             .replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -240,4 +240,48 @@ struct SavedItem: Codable, Identifiable, Hashable {
     var remarks: String
     var date: Date
     var id: String { siteKey + vodId }
+}
+
+extension String {
+    /// 解码 HTML 实体（&quot; &amp; &#39; &#x27; &nbsp; 等），简介显示用
+    var htmlDecoded: String {
+        guard contains("&") else { return self }
+        let named: [String: String] = [
+            "quot": "\"", "amp": "&", "lt": "<", "gt": ">", "apos": "'",
+            "nbsp": " ", "hellip": "…", "mdash": "—", "ndash": "–",
+            "ldquo": "“", "rdquo": "”", "lsquo": "‘", "rsquo": "’",
+            "middot": "·", "copy": "©", "reg": "®", "trade": "™",
+            "laquo": "«", "raquo": "»", "deg": "°", "plusmn": "±",
+            "times": "×", "divide": "÷", "frac12": "½", "eacute": "é",
+        ]
+        var out = ""
+        var rest = Substring(self)
+        while let amp = rest.firstIndex(of: "&") {
+            out += rest[..<amp]
+            let tail = rest[rest.index(after: amp)...]
+            guard let semi = tail.firstIndex(of: ";"),
+                  tail.distance(from: tail.startIndex, to: semi) <= 10 else {
+                out += "&"
+                rest = tail
+                continue
+            }
+            let body = String(tail[..<semi])
+            if let v = named[body] {
+                out += v
+            } else if body.hasPrefix("#x") || body.hasPrefix("#X"),
+                      let n = UInt32(body.dropFirst(2), radix: 16),
+                      let scalar = Unicode.Scalar(n) {
+                out += String(scalar)
+            } else if body.hasPrefix("#"),
+                      let n = UInt32(body.dropFirst()),
+                      let scalar = Unicode.Scalar(n) {
+                out += String(scalar)
+            } else {
+                out += "&" + body + ";"
+            }
+            rest = tail[tail.index(after: semi)...]
+        }
+        out += rest
+        return out
+    }
 }
