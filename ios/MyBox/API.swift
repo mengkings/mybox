@@ -43,9 +43,29 @@ struct API {
         }
     }
 
-    static func fetchData(_ urlString: String, timeout: TimeInterval = 12) async throws -> Data {
-        guard let url = URL(string: urlString) else { throw APIError.badURL }
+    /// URL 内嵌账号密码（http://user:pass@host/...）转 Authorization Basic 头
+    /// 并从 URL 剥掉 userinfo：iOS 对带 userinfo 的 http 地址会按 ATS
+    /// 拦截报 secure connection（即使 NSAllowsArbitraryLoads 已开），
+    /// MiraPlay 能用的 wexfnw 这类源就是卡在这里。下载 md5/js、config、
+    /// 直播、采集站全走 fetchData，统一在这里处理。
+    static func authenticatedRequest(_ urlString: String, timeout: TimeInterval) -> URLRequest? {
+        guard var comps = URLComponents(string: urlString) else { return nil }
+        let user = comps.percentEncodedUser.flatMap { $0.removingPercentEncoding } ?? comps.user
+        let pass = comps.percentEncodedPassword.flatMap { $0.removingPercentEncoding } ?? comps.password
+        comps.user = nil
+        comps.password = nil
+        guard let url = comps.url else { return nil }
         var req = URLRequest(url: url, timeoutInterval: timeout)
+        if let user, !user.isEmpty {
+            let raw = "\(user):\(pass ?? "")"
+            req.setValue("Basic \(Data(raw.utf8).base64EncodedString())",
+                         forHTTPHeaderField: "Authorization")
+        }
+        return req
+    }
+
+    static func fetchData(_ urlString: String, timeout: TimeInterval = 12) async throws -> Data {
+        guard var req = authenticatedRequest(urlString, timeout: timeout) else { throw APIError.badURL }
         req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
         let (data, _) = try await session.data(for: req)
         return data
@@ -55,8 +75,7 @@ struct API {
     /// 启动页显示「正在下载 index.js (9.1M)」用。
     static func fetchDataProgress(_ urlString: String,
                                   onSize: @escaping (Int64, Int64) -> Void) async throws -> Data {
-        guard let url = URL(string: urlString) else { throw APIError.badURL }
-        var req = URLRequest(url: url, timeoutInterval: 60)
+        guard var req = authenticatedRequest(urlString, timeout: 60) else { throw APIError.badURL }
         req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
         let delegate = ProgressDelegate(onSize: onSize)
         let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
@@ -300,7 +319,8 @@ struct API {
         let cacheKey = "search|\(site.key)|\(keyword)"
         if let hit = RespCache.shared.get(cacheKey, ttl: 180) { return hit.list }
         let list = try await searchUncached(site: site, keyword: keyword)
-        RespCache.shared.set(cacheKey, CMSResponse(list: list))
+        // 空结果不缓存：站没 init/引擎刚起时搜空，缓存 180 秒会一直空白
+        if !list.isEmpty { RespCache.shared.set(cacheKey, CMSResponse(list: list)) }
         return list
     }
 
@@ -308,7 +328,13 @@ struct API {
         if site.isSpider {
             let resp = try await spiderCMS(site: site, action: "search",
                                            body: ["wd": keyword, "quick": false, "page": 1])
-            return resp.list
+            if !resp.list.isEmpty { return resp.list }
+            // 没访问过的站可能还没 init，search 直接回空（MiraPlay 先 init
+            // 再搜，所以它搜得多）；补 init 后重搜一次
+            _ = try? await spiderCall(site: site, action: "init", body: [:])
+            let retry = try await spiderCMS(site: site, action: "search",
+                                            body: ["wd": keyword, "quick": true, "page": 1])
+            return retry.list
         }
         let resp = try await cms(site: site, query: ["ac": "detail", "wd": keyword])
         return resp.list

@@ -188,7 +188,7 @@ struct SearchView: View {
     @EnvironmentObject var store: Store
     @Environment(\.dismiss) private var dismiss
     @State private var keyword: String
-    @State private var results: [(Site, Vod)] = []
+    @State private var results: [(Site, Vod, Bool)] = []  // Bool=相近词扩搜结果
     @State private var searching = false
     @State private var searched = false
     /// 本次搜索总站数 / 已完成站数（左侧「全部（x/95）」实时更新）
@@ -208,7 +208,7 @@ struct SearchView: View {
     private var siteCounts: [(site: Site, count: Int)] {
         var order: [String] = []
         var map: [String: (Site, Int)] = [:]
-        for (site, _) in results {
+        for (site, _, _) in results {
             if map[site.key] == nil { order.append(site.key) }
             map[site.key] = (site, (map[site.key]?.1 ?? 0) + 1)
         }
@@ -217,7 +217,7 @@ struct SearchView: View {
             .sorted { $0.count > $1.count }
     }
 
-    private var filtered: [(Site, Vod)] {
+    private var filtered: [(Site, Vod, Bool)] {
         guard let key = selectedSiteKey else { return results }
         return results.filter { $0.0.key == key }
     }
@@ -430,6 +430,16 @@ struct SearchView: View {
                         DetailView(site: pair.0, vodId: pair.1.vodId, vodName: pair.1.vodName)
                     } label: {
                         PosterCard(vod: pair.1, width: cardWidth, showRating: false)
+                            .overlay(alignment: .topLeading) {
+                                if pair.2 {
+                                    Text("相近")
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundColor(.white)
+                                        .padding(.horizontal, 6).padding(.vertical, 3)
+                                        .background(Color.gray, in: RoundedRectangle(cornerRadius: 5))
+                                        .padding(6)
+                                }
+                            }
                             .overlay(alignment: .topTrailing) {
                                 Text(pair.0.cleanName)
                                     .font(.caption2.weight(.bold))
@@ -468,6 +478,21 @@ struct SearchView: View {
         }
     }
 
+    /// 相近词：去标点空格、去常见后缀、子串（去尾字），精确词结果少时扩搜
+    private static func similarKeywords(_ kw: String) -> [String] {
+        var out: [String] = []
+        let stripped = kw.components(separatedBy: CharacterSet.punctuationCharacters.union(.whitespaces)).joined()
+        if stripped != kw, stripped.count >= 2 { out.append(stripped) }
+        for suffix in ["第一季", "第二季", "第三季", "全集", "电影版", "剧场版"] where kw.hasSuffix(suffix) {
+            let base = String(kw.dropLast(suffix.count))
+            if base.count >= 2 { out.append(base) }
+        }
+        if kw.count >= 3 { out.append(String(kw.dropLast())) }
+        if kw.count >= 4 { out.append(String(kw.dropFirst())) }
+        return out.filter { $0 != kw }
+    }
+
+    @MainActor
     private func search() async {
         let kw = keyword.trimmingCharacters(in: .whitespaces)
         guard !kw.isEmpty else { return }
@@ -478,39 +503,53 @@ struct SearchView: View {
         results = []
         selectedSiteKey = nil
         store.addSearchHistory(kw)
-        // 全部启用站都搜（筛选开关关掉的除外），不再只搜前 12 站
         let sites = store.searchSites
         totalSiteCount = sites.count
         completedSiteCount = 0
         var seen = Set<String>()
-        // 16 并发滑动窗口限流：95 站全开会把本地引擎和连接打爆，
-        // 窗口外排队，完成一个补一个；结果渐进追加、计数实时更新
-        let maxConcurrent = 16
-        await withTaskGroup(of: (Site, [Vod]).self) { group in
-            var index = 0
-            func addNext() {
-                guard index < sites.count else { return }
-                let site = sites[index]
-                index += 1
-                group.addTask { (site, await Self.searchOne(site: site, keyword: kw)) }
-            }
-            for _ in 0..<min(maxConcurrent, sites.count) { addNext() }
-            for await (site, vods) in group {
-                // 换词重搜/已关页面：旧结果作废，取消其余在途站
-                guard generation == searchGeneration else {
-                    group.cancelAll()
-                    break
+
+        // 一轮全站搜索：16 并发滑动窗口，结果逐站立即上屏。
+        // 旧版 search() 不在 MainActor，@State 在后台线程改，SwiftUI
+        // 不保证刷新——已完成 48/93 仍空白就是这么来的；整函数标
+        // @MainActor 后每站回来都触发重绘，边搜边出真生效。
+        func runPass(keyword: String, expanded: Bool) async {
+            completedSiteCount = 0
+            let maxConcurrent = 16
+            await withTaskGroup(of: (Site, [Vod]).self) { group in
+                var index = 0
+                func addNext() {
+                    guard index < sites.count else { return }
+                    let site = sites[index]
+                    index += 1
+                    group.addTask { (site, await Self.searchOne(site: site, keyword: keyword)) }
                 }
-                completedSiteCount += 1
-                // 每站最多 100 条（瓜子/易听这类站单站能回几十上百条，
-                // 旧版截 30 条计数对不上 MiraPlay）；同站同 id 去重保留
-                for vod in vods.prefix(100) {
-                    let key = "\(site.key)|\(vod.vodId)"
-                    if seen.insert(key).inserted {
-                        results.append((site, vod))
+                for _ in 0..<min(maxConcurrent, sites.count) { addNext() }
+                for await (site, vods) in group {
+                    guard generation == searchGeneration else {
+                        group.cancelAll()
+                        break
                     }
+                    completedSiteCount += 1
+                    var fresh: [(Site, Vod, Bool)] = []
+                    for vod in vods.prefix(100) {
+                        let key = "\(site.key)|\(vod.vodId)"
+                        if seen.insert(key).inserted {
+                            fresh.append((site, vod, expanded))
+                        }
+                    }
+                    if !fresh.isEmpty { results = results + fresh }
+                    addNext()
                 }
-                addNext()
+            }
+        }
+
+        await runPass(keyword: kw, expanded: false)
+        // 精确词结果少（<20）自动扩搜相近词，结果带「相近」标注
+        if generation == searchGeneration, results.count < 20 {
+            for alt in Self.similarKeywords(kw).prefix(2) {
+                guard generation == searchGeneration else { break }
+                await runPass(keyword: alt, expanded: true)
+                if results.count >= 60 { break }
             }
         }
         if generation == searchGeneration { searching = false }
