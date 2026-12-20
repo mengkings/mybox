@@ -28,9 +28,10 @@ struct RootView: View {
     @EnvironmentObject var store: Store
     @State private var tab = 0
     @State private var showResetSource = false
-    /// 有源但配置还没加载出来（加载中或失败）时盖启动页
+    /// 启动先亮约 1 秒图标动画，再进首页（源没加载完则继续盖着显示状态）
+    @State private var launchSplashDone = false
     private var showSplash: Bool {
-        !store.configURL.isEmpty && store.config == nil
+        !launchSplashDone || (!store.configURL.isEmpty && store.config == nil)
     }
     private let tabs: [(title: String, icon: String)] = [
         ("发现", "play.rectangle.fill"),
@@ -48,14 +49,25 @@ struct RootView: View {
                 FavoritesView().opacity(tab == 2 ? 1 : 0).allowsHitTesting(tab == 2)
                 MineView().opacity(tab == 3 ? 1 : 0).allowsHitTesting(tab == 3)
             }
+            // 启动页退场时首页淡入上移接住
+            .opacity(showSplash ? 0 : 1)
+            .offset(y: showSplash ? 26 : 0)
             floatingBar
+                .opacity(showSplash ? 0 : 1)
+                .offset(y: showSplash ? 18 : 0)
             if showSplash {
                 SplashView(onResetSource: { showResetSource = true })
-                    .transition(.opacity)
+                    .transition(.asymmetric(
+                        insertion: .opacity,
+                        removal: .scale(scale: 1.18).combined(with: .opacity)))
             }
         }
         .background(Color.miraBackground)
-        .animation(.easeInOut(duration: 0.3), value: showSplash)
+        .animation(.easeOut(duration: 0.55), value: showSplash)
+        .task {
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            launchSplashDone = true
+        }
         .sheet(isPresented: $showResetSource) {
             SourceSettingsView()
         }
@@ -96,6 +108,11 @@ struct SplashView: View {
     var onResetSource: () -> Void
     @State private var showClearConfirm = false
     @State private var showShare = false
+    // 启动动态：图标弹性入场 → 呼吸缩放 + 光泽扫过；文字随后淡入上移
+    @State private var iconIn = false
+    @State private var breathing = false
+    @State private var glossSweep = false
+    @State private var textIn = false
 
     private var failed: Bool { store.configError != nil && !store.loadingConfig }
 
@@ -110,11 +127,27 @@ struct SplashView: View {
                     .scaledToFit()
                     .frame(width: 148, height: 148)
                     .clipShape(RoundedRectangle(cornerRadius: 34))
+                    .overlay {
+                        // 光泽斜扫过图标
+                        LinearGradient(
+                            colors: [.white.opacity(0), .white.opacity(0.45), .white.opacity(0)],
+                            startPoint: .leading, endPoint: .trailing)
+                            .frame(width: 64)
+                            .rotationEffect(.degrees(18))
+                            .offset(x: glossSweep ? 150 : -150)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 34))
                     .shadow(color: .black.opacity(0.16), radius: 20, y: 8)
+                    .scaleEffect(iconIn ? 1 : 0.55)
+                    .scaleEffect(breathing ? 1.045 : 1)
+                    .opacity(iconIn ? 1 : 0)
                 Text("mybox")
                     .font(.system(size: 30, weight: .heavy))
                     .foregroundColor(.black)
+                    .opacity(textIn ? 1 : 0)
+                    .offset(y: textIn ? 0 : 14)
                 Spacer()
+                Group {
                 if let error = store.configError, !store.loadingConfig {
                     VStack(spacing: 12) {
                         Text("源加载失败")
@@ -144,6 +177,9 @@ struct SplashView: View {
                             .font(.subheadline).foregroundColor(.gray)
                     }
                 }
+                }
+                .opacity(textIn ? 1 : 0)
+                .offset(y: textIn ? 0 : 14)
                 Spacer().frame(height: 90)
             }
             if failed {
@@ -175,6 +211,14 @@ struct SplashView: View {
                     .padding(.top, 8)
                     Spacer()
                 }
+            }
+        }
+        .onAppear {
+            withAnimation(.spring(response: 0.55, dampingFraction: 0.62)) { iconIn = true }
+            withAnimation(.easeOut(duration: 0.5).delay(0.25)) { textIn = true }
+            withAnimation(.easeInOut(duration: 0.9).delay(0.35)) { glossSweep = true }
+            withAnimation(.easeInOut(duration: 1.3).delay(0.7).repeatForever(autoreverses: true)) {
+                breathing = true
             }
         }
         .alert("清空缓存", isPresented: $showClearConfirm) {
