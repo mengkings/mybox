@@ -826,7 +826,7 @@ struct DetailView: View {
                 vod = try await API.detail(site: site, vodId: vodId)
                 if let vod {
                     store.addHistory(vod.saved(site: site))
-                    // 演职人员照片：按片名查豆瓣，匹配姓名显示头像
+                    // 演职人员照片：TMDB 优先、豆瓣补齐，匹配姓名显示头像
                     Task {
                         castPeople = await CastPhotos.fetch(title: vod.vodName, year: vod.vodYear)
                     }
@@ -1014,8 +1014,8 @@ struct DetailView: View {
     }
 
     /// 演职人员横滑：vodActor 按 ,/、/空格拆名，导演置首；
-    /// 头像按姓名匹配豆瓣照片，查不到保留首字圆圈。
-    /// 源站没给演职名单时，用豆瓣名单兜底显示。
+    /// 头像按姓名匹配 TMDB/豆瓣照片，查不到保留首字圆圈。
+    /// 源站没给演职名单时，用 TMDB/豆瓣名单兜底显示。
     @ViewBuilder
     private func castRow(_ vod: Vod) -> some View {
         let actors = vod.vodActor

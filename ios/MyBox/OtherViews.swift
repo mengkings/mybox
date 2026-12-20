@@ -436,6 +436,9 @@ struct MineView: View {
     @EnvironmentObject var store: Store
     @State private var liveInput = ""
     @State private var showSourceSettings = false
+    @State private var showTMDBSettings = false
+    @State private var versionTapCount = 0
+    @State private var lastVersionTap: Date?
 
     private var currentSourceName: String {
         if store.configURL.isEmpty { return "未设置" }
@@ -566,13 +569,21 @@ struct MineView: View {
                     sectionTitle("关于")
                     card {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("mybox iOS 1.0.0 · 孟伟 · mengkings")
+                            Text("mybox iOS \(appVersion) · 孟伟 · mengkings")
                                 .font(.subheadline.weight(.medium)).foregroundColor(.black)
                             Text("空壳播放器，源由自己添加。采集站与猫爪站均可用。")
                                 .font(.footnote).foregroundColor(.gray)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(16)
+                        .contentShape(Rectangle())
+                        // 隐藏入口：版本号连点 5 次或长按，弹出 TMDB 密钥输入；
+                        // 平时不占设置栏，填完基本不再打开。
+                        .onTapGesture { registerVersionTap() }
+                        .onLongPressGesture(minimumDuration: 0.8) {
+                            versionTapCount = 0
+                            showTMDBSettings = true
+                        }
                     }
 
                     Color.clear.frame(height: 110)
@@ -585,7 +596,29 @@ struct MineView: View {
             .sheet(isPresented: $showSourceSettings) {
                 SourceSettingsView()
             }
+            .sheet(isPresented: $showTMDBSettings) {
+                TMDBSettingsView()
+            }
             .onAppear { liveInput = store.liveURL }
+        }
+    }
+
+    private var appVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.4.0"
+    }
+
+    private func registerVersionTap() {
+        let now = Date()
+        if let lastVersionTap, now.timeIntervalSince(lastVersionTap) <= 2 {
+            versionTapCount += 1
+        } else {
+            versionTapCount = 1
+        }
+        lastVersionTap = now
+        if versionTapCount >= 5 {
+            versionTapCount = 0
+            lastVersionTap = nil
+            showTMDBSettings = true
         }
     }
 
@@ -600,6 +633,61 @@ struct MineView: View {
         VStack(spacing: 0) { content() }
             .background(Color.white, in: RoundedRectangle(cornerRadius: 16))
             .shadow(color: .black.opacity(0.05), radius: 8, y: 2)
+    }
+}
+
+// MARK: - TMDB 密钥（隐藏入口：关于版本号连点 5 次或长按）
+
+struct TMDBSettingsView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var keyInput = ""
+    @State private var hasSavedKey = TMDBSettings.hasKey
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    SecureField(hasSavedKey ? "已保存，输入新密钥可替换" : "TMDB API 密钥",
+                                text: $keyInput)
+                        .autocapitalization(.none)
+                        .autocorrectionDisabled()
+                        .foregroundColor(.black)
+                    HStack {
+                        Text(hasSavedKey ? "当前已保存" : "当前未设置")
+                            .font(.footnote).foregroundColor(.gray)
+                        Spacer()
+                        if hasSavedKey {
+                            Button("清除", role: .destructive) {
+                                TMDBSettings.save("")
+                                keyInput = ""
+                                hasSavedKey = false
+                            }
+                        }
+                        Button("保存") {
+                            TMDBSettings.save(keyInput)
+                            keyInput = ""
+                            hasSavedKey = TMDBSettings.hasKey
+                            dismiss()
+                        }
+                        .font(.body.weight(.semibold))
+                        .foregroundColor(keyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                         ? .gray : .miraBlue)
+                        .disabled(keyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                } footer: {
+                    Text("密钥只保存在本机。填好后大封面和演职照片优先用 TMDB 高清图；没填或查不到时自动用豆瓣。支持 TMDB v3 API Key 和 v4 Read Access Token。")
+                }
+            }
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background(Color.miraBackground)
+            .navigationTitle("TMDB")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+        }
     }
 }
 

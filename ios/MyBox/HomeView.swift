@@ -583,10 +583,11 @@ struct EmptySourceView: View {
     }
 }
 
-/// Hero 背景：优先豆瓣高清剧照/海报大图填满；
+/// Hero 背景：TMDB 高清剧照优先，无密钥时用豆瓣大图填满；
 /// 查不到高清图时采集站小海报不拉伸（fit 居中）+ 同图模糊底衬，避免糊成一片。
 private struct HeroBackdrop: View {
     let vod: Vod
+    @AppStorage(TMDBSettings.defaultsKey) private var tmdbAPIKey = ""
     @State private var hdURL: String?
 
     var body: some View {
@@ -600,7 +601,8 @@ private struct HeroBackdrop: View {
                 RemoteImage(urlString: vod.vodPic, placeholderIcon: false, contentMode: .fit)
             }
         }
-        .task(id: vod.vodId) {
+        // 密钥保存/清除后立即重拉，TMDB 与豆瓣优先级随之切换。
+        .task(id: "\(vod.vodId)|\(tmdbAPIKey.hashValue)") {
             hdURL = await HeroArtwork.fetch(title: vod.vodName, year: vod.vodYear)
         }
     }

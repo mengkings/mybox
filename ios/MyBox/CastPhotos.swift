@@ -1,7 +1,186 @@
 import Foundation
 
-/// 演职人员照片：豆瓣移动端 rexxar 接口（免 key，2026-12-20 实测可用）。
-/// 按片名搜索条目 -> /movie/{id}/celebrities 取导演/演员头像，
+/// TMDB 密钥只保存在本机 UserDefaults。设置页没有常驻入口，
+/// 在「关于」版本号上连点 5 次或长按才会弹出输入框。
+enum TMDBSettings {
+    static let defaultsKey = "tmdbAPIKey"
+
+    static var apiKey: String {
+        (UserDefaults.standard.string(forKey: defaultsKey) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static var hasKey: Bool { !apiKey.isEmpty }
+
+    static func save(_ rawValue: String) {
+        let value = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.isEmpty {
+            UserDefaults.standard.removeObject(forKey: defaultsKey)
+        } else {
+            UserDefaults.standard.set(value, forKey: defaultsKey)
+        }
+        CastPhotos.clearCache()
+        HeroArtwork.clearCache()
+    }
+
+    /// 仅用于区分内存缓存，不记录、不展示密钥本身。
+    static var cacheTag: String {
+        let key = apiKey
+        guard !key.isEmpty else { return "douban" }
+        var hash: UInt64 = 1469598103934665603
+        for byte in key.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1099511628211
+        }
+        return "tmdb-\(hash)"
+    }
+}
+
+/// TMDB 客户端：同时支持 v3 API Key 与 v4 Read Access Token。
+/// 只在用户填了密钥时启用；任何失败都返回空，由豆瓣兜底。
+enum TMDBClient {
+    private struct Match {
+        var mediaType: String
+        var id: Int
+        var backdropPath: String?
+        var posterPath: String?
+    }
+
+    static func cast(title: String, year: String) async -> [CastPerson] {
+        guard let match = await search(title: title, year: year),
+              let credits = await get(path: "/3/\(match.mediaType)/\(match.id)/credits")
+        else { return [] }
+
+        var out: [CastPerson] = []
+        let crew = (credits["crew"] as? [[String: Any]]) ?? []
+        for person in crew where (person["job"] as? String) == "Director" {
+            if let person = castPerson(person, role: "导演") { out.append(person) }
+        }
+        let cast = ((credits["cast"] as? [[String: Any]]) ?? [])
+            .sorted { (($0["order"] as? Int) ?? 999) < (($1["order"] as? Int) ?? 999) }
+        for person in cast {
+            if let person = castPerson(person, role: "演员") { out.append(person) }
+        }
+        return out
+    }
+
+    static func hero(title: String, year: String) async -> String? {
+        guard let match = await search(title: title, year: year) else { return nil }
+        if let images = await get(
+            path: "/3/\(match.mediaType)/\(match.id)/images",
+            queryItems: [URLQueryItem(name: "include_image_language", value: "zh,null,en")]
+        ), let backdrops = images["backdrops"] as? [[String: Any]] {
+            let sorted = backdrops.sorted { lhs, rhs in
+                let lw = (lhs["width"] as? Int) ?? 0
+                let rw = (rhs["width"] as? Int) ?? 0
+                if lw != rw { return lw > rw }
+                return ((lhs["vote_average"] as? Double) ?? 0)
+                    > ((rhs["vote_average"] as? Double) ?? 0)
+            }
+            if let path = sorted.first?["file_path"] as? String, !path.isEmpty {
+                return imageURL(path: path, size: "w1280")
+            }
+        }
+        if let path = match.backdropPath, !path.isEmpty {
+            return imageURL(path: path, size: "w1280")
+        }
+        if let path = match.posterPath, !path.isEmpty {
+            return imageURL(path: path, size: "w780")
+        }
+        return nil
+    }
+
+    private static func castPerson(_ raw: [String: Any], role: String) -> CastPerson? {
+        guard let name = raw["name"] as? String, !name.isEmpty else { return nil }
+        let avatar: String
+        if let path = raw["profile_path"] as? String, !path.isEmpty {
+            avatar = imageURL(path: path, size: "w185")
+        } else {
+            avatar = ""
+        }
+        return CastPerson(name: name, role: role, avatar: avatar)
+    }
+
+    private static func imageURL(path: String, size: String) -> String {
+        "https://image.tmdb.org/t/p/\(size)\(path.hasPrefix("/") ? path : "/" + path)"
+    }
+
+    private static func search(title: String, year: String) async -> Match? {
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard TMDBSettings.hasKey, !cleanTitle.isEmpty,
+              let obj = await get(
+                path: "/3/search/multi",
+                queryItems: [
+                    URLQueryItem(name: "query", value: cleanTitle),
+                    URLQueryItem(name: "include_adult", value: "false"),
+                    URLQueryItem(name: "page", value: "1"),
+                ]
+              ),
+              let results = obj["results"] as? [[String: Any]]
+        else { return nil }
+
+        let query = CastPhotos.norm(cleanTitle)
+        var best: (score: Double, match: Match)?
+        for result in results {
+            guard let mediaType = result["media_type"] as? String,
+                  mediaType == "movie" || mediaType == "tv",
+                  let id = result["id"] as? Int
+            else { continue }
+            let names = ["title", "name", "original_title", "original_name"]
+                .compactMap { result[$0] as? String }
+                .map(CastPhotos.norm)
+                .filter { !$0.isEmpty }
+            let exact = names.contains(query)
+            let partial = names.contains { $0.contains(query) || query.contains($0) }
+            let date = (result["release_date"] as? String)
+                ?? (result["first_air_date"] as? String) ?? ""
+            let yearMatches = !year.isEmpty && date.hasPrefix(year)
+            // 宁可回落豆瓣，也不要把同名/近似的另一部片的图贴上来。
+            guard exact || (partial && yearMatches) else { continue }
+            var score = exact ? 100.0 : 55.0
+            if yearMatches { score += 40 }
+            if let backdrop = result["backdrop_path"] as? String, !backdrop.isEmpty { score += 5 }
+            score += min((result["popularity"] as? Double) ?? 0, 100) / 100
+            let match = Match(
+                mediaType: mediaType,
+                id: id,
+                backdropPath: result["backdrop_path"] as? String,
+                posterPath: result["poster_path"] as? String
+            )
+            if best == nil || score > best!.score { best = (score, match) }
+        }
+        return best?.match
+    }
+
+    private static func get(path: String, queryItems: [URLQueryItem] = []) async -> [String: Any]? {
+        let key = TMDBSettings.apiKey
+        guard !key.isEmpty else { return nil }
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = "api.themoviedb.org"
+        components.path = path
+        var items = [URLQueryItem(name: "language", value: "zh-CN")] + queryItems
+        let isBearerToken = key.hasPrefix("eyJ")
+        if !isBearerToken {
+            items.append(URLQueryItem(name: "api_key", value: key))
+        }
+        components.queryItems = items
+        guard let url = components.url else { return nil }
+        var req = URLRequest(url: url, timeoutInterval: 12)
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        if isBearerToken {
+            req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        }
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return nil }
+        return obj
+    }
+}
+
+/// 演职人员照片：有 TMDB 密钥时优先 TMDB，豆瓣补齐；
+/// 无密钥走豆瓣移动端 rexxar 接口（免 key，2026-12-20 实测可用）。
 /// 按姓名匹配源站演职名单；查不到保留首字圆圈，不假造。
 struct CastPerson: Identifiable, Hashable {
     var name: String
@@ -23,12 +202,28 @@ enum CastPhotos {
             .trimmingCharacters(in: .whitespaces)
     }
 
+    static func clearCache() {
+        lock.lock(); cache.removeAll(); lock.unlock()
+    }
+
     static func fetch(title: String, year: String) async -> [CastPerson] {
-        let key = norm(title) + "|" + year
+        let key = TMDBSettings.cacheTag + "|" + norm(title) + "|" + year
         lock.lock()
         if let hit = cache[key] { lock.unlock(); return hit }
         lock.unlock()
-        let result = await fetchRemote(title: title, year: year)
+        let result: [CastPerson]
+        if TMDBSettings.hasKey {
+            let tmdb = await TMDBClient.cast(title: title, year: year)
+            // TMDB 中文名与源站名单不一定逐字一致，豆瓣作姓名匹配补齐；
+            // 同名同角色时 TMDB 排在前面，头像优先用 TMDB。
+            let douban = await fetchRemote(title: title, year: year)
+            var seen = Set<String>()
+            result = (tmdb + douban).filter {
+                seen.insert(norm($0.name) + "|" + $0.role).inserted
+            }
+        } else {
+            result = await fetchRemote(title: title, year: year)
+        }
         lock.lock(); cache[key] = result; lock.unlock()
         return result
     }
@@ -84,18 +279,29 @@ enum CastPhotos {
     }
 }
 
-/// Hero 高清图：豆瓣剧照大图（横版优先，large 约 1600 宽），
-/// 其次豆瓣海报大图（1080 宽）；查不到返回 nil，界面回落采集站海报+模糊底衬。
+/// Hero 高清图：有 TMDB 密钥时优先 TMDB 横版剧照；
+/// 无密钥或 TMDB 查不到时走豆瓣剧照/海报大图；
+/// 都查不到返回 nil，界面回落采集站海报+模糊底衬。
 enum HeroArtwork {
     private static var cache: [String: String] = [:]
     private static let lock = NSLock()
 
+    static func clearCache() {
+        lock.lock(); cache.removeAll(); lock.unlock()
+    }
+
     static func fetch(title: String, year: String) async -> String? {
-        let key = CastPhotos.norm(title) + "|" + year
+        let key = TMDBSettings.cacheTag + "|" + CastPhotos.norm(title) + "|" + year
         lock.lock()
         if let hit = cache[key] { lock.unlock(); return hit.isEmpty ? nil : hit }
         lock.unlock()
-        let result = await fetchRemote(title: title, year: year) ?? ""
+        var result = ""
+        if TMDBSettings.hasKey {
+            result = await TMDBClient.hero(title: title, year: year) ?? ""
+        }
+        if result.isEmpty {
+            result = await fetchRemote(title: title, year: year) ?? ""
+        }
         lock.lock(); cache[key] = result; lock.unlock()
         return result.isEmpty ? nil : result
     }
