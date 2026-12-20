@@ -427,7 +427,8 @@ struct SearchView: View {
                       spacing: 16) {
                 ForEach(Array(filtered.enumerated()), id: \.offset) { _, pair in
                     NavigationLink {
-                        DetailView(site: pair.0, vodId: pair.1.vodId, vodName: pair.1.vodName)
+                        DetailView(site: pair.0, vodId: pair.1.vodId, vodName: pair.1.vodName,
+                                   fallbackPic: pair.1.vodPic, fallbackYear: pair.1.vodYear)
                     } label: {
                         PosterCard(vod: pair.1, width: cardWidth, showRating: false)
                             .overlay(alignment: .topLeading) {
@@ -683,6 +684,7 @@ struct FavoritesView: View {
                 if !selecting, let site {
                     NavigationLink {
                         DetailView(site: site, vodId: item.vodId, vodName: item.vodName,
+                                   fallbackPic: item.vodPic,
                                    autoplay: true,
                                    resumeEpisode: item.episodeName ?? "",
                                    resumePosition: item.position ?? 0)
@@ -702,7 +704,8 @@ struct FavoritesView: View {
     private func savedCard(_ item: SavedItem) -> some View {
         if let site = store.allSupportedSites.first(where: { $0.key == item.siteKey }) {
             NavigationLink {
-                DetailView(site: site, vodId: item.vodId, vodName: item.vodName)
+                DetailView(site: site, vodId: item.vodId, vodName: item.vodName,
+                           fallbackPic: item.vodPic)
             } label: {
                 SavedPosterCard(item: item)
             }

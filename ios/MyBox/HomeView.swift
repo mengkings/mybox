@@ -278,6 +278,7 @@ struct HomeView: View {
                 SearchView(initialKeyword: vod.vodName)
             } else {
                 DetailView(site: site, vodId: vod.vodId, vodName: vod.vodName,
+                           fallbackPic: vod.vodPic, fallbackYear: vod.vodYear,
                            autoplay: autoplay)
             }
         }

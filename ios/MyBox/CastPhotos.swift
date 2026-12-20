@@ -398,6 +398,10 @@ struct SimilarItem: Identifiable, Hashable {
 }
 
 struct DetailMeta {
+    var title: String = ""
+    var poster: String = ""
+    var logo: String = ""
+    var rating: Double = 0
     var date: String = ""
     var genres: [String] = []
     var runtimeMinutes: Int = 0
@@ -410,9 +414,14 @@ struct DetailMeta {
 
 extension TMDBClient {
     static func detailMeta(title: String, year: String) async -> DetailMeta {
+        guard let match = await search(title: title, year: year) else { return DetailMeta() }
+        return await detailMeta(mediaType: match.mediaType, id: match.id)
+    }
+
+    static func detailMeta(mediaType: String, id: Int) async -> DetailMeta {
         var meta = DetailMeta()
-        guard let match = await search(title: title, year: year),
-              let obj = await get(
+        let match = Match(mediaType: mediaType, id: id, backdropPath: nil, posterPath: nil)
+        guard let obj = await get(
                 path: "/3/\(match.mediaType)/\(match.id)",
                 queryItems: [URLQueryItem(name: "append_to_response",
                                           value: "similar,recommendations")])
@@ -426,6 +435,11 @@ extension TMDBClient {
         } else if let runtimes = obj["episode_run_time"] as? [Int],
                   let first = runtimes.first, first > 0 {
             meta.runtimeMinutes = first
+        }
+        meta.title = (obj["title"] as? String) ?? (obj["name"] as? String) ?? ""
+        meta.rating = (obj["vote_average"] as? Double) ?? 0
+        if let path = obj["poster_path"] as? String, !path.isEmpty {
+            meta.poster = imageURL(path: path, size: "w780")
         }
         meta.overview = (obj["overview"] as? String) ?? ""
         if let path = obj["backdrop_path"] as? String, !path.isEmpty {
@@ -447,6 +461,22 @@ extension TMDBClient {
                     year: String(date.prefix(4)))
             }.prefix(15).map { $0 }
         }
+        // Logo 图（片名字体图，MiraPlay 详情顶部同款）：中文优先
+        if let images = await get(
+            path: "/3/\(match.mediaType)/\(match.id)/images",
+            queryItems: [URLQueryItem(name: "include_image_language", value: "zh,null,en")]),
+           let logos = images["logos"] as? [[String: Any]], !logos.isEmpty {
+            let sorted = logos.sorted {
+                let la = ($0["iso_639_1"] as? String) ?? ""
+                let lb = ($1["iso_639_1"] as? String) ?? ""
+                let rank = { (l: String) in l == "zh" ? 0 : (l.isEmpty ? 1 : 2) }
+                if rank(la) != rank(lb) { return rank(la) < rank(lb) }
+                return (($0["width"] as? Int) ?? 0) > (($1["width"] as? Int) ?? 0)
+            }
+            if let path = sorted.first?["file_path"] as? String, !path.isEmpty {
+                meta.logo = imageURL(path: path, size: "w500")
+            }
+        }
         // 分集剧照（剧集类）：season 1 每集 still_path，按集序对位
         if match.mediaType == "tv",
            let season = await get(path: "/3/tv/\(match.id)/season/1"),
@@ -459,5 +489,174 @@ extension TMDBClient {
             }
         }
         return meta
+    }
+}
+
+
+/// 手动匹配元信息候选（MiraPlay 同款弹窗）：TMDB 有密钥走 TMDB，
+/// 无密钥走豆瓣。点选后记住，下次进详情直接应用。
+struct MetaCandidate: Identifiable {
+    var source: String      // tmdb / douban
+    var mediaType: String   // movie / tv / douban
+    var refId: String
+    var title: String
+    var year: String
+    var rating: Double
+    var poster: String
+    var castLine: String
+    var overview: String
+    var id: String { source + mediaType + refId }
+}
+
+enum MetaMatch {
+    static var scrapeEnabled: Bool {
+        UserDefaults.standard.object(forKey: "meta_scrape") as? Bool ?? true
+    }
+    static func setScrape(_ on: Bool) {
+        UserDefaults.standard.set(on, forKey: "meta_scrape")
+    }
+    private static func storeKey(siteKey: String, vodId: String) -> String {
+        "meta_match|\(siteKey)|\(vodId)"
+    }
+    static func saved(siteKey: String, vodId: String) -> MetaCandidate? {
+        guard let data = UserDefaults.standard.data(forKey: storeKey(siteKey: siteKey, vodId: vodId)),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: String]
+        else { return nil }
+        return MetaCandidate(source: obj["source"] ?? "", mediaType: obj["mediaType"] ?? "",
+                             refId: obj["refId"] ?? "", title: obj["title"] ?? "",
+                             year: obj["year"] ?? "", rating: Double(obj["rating"] ?? "") ?? 0,
+                             poster: obj["poster"] ?? "", castLine: "", overview: "")
+    }
+    static func save(_ c: MetaCandidate, siteKey: String, vodId: String) {
+        let obj = ["source": c.source, "mediaType": c.mediaType, "refId": c.refId,
+                   "title": c.title, "year": c.year, "rating": String(c.rating),
+                   "poster": c.poster]
+        if let data = try? JSONSerialization.data(withJSONObject: obj) {
+            UserDefaults.standard.set(data, forKey: storeKey(siteKey: siteKey, vodId: vodId))
+        }
+    }
+    static func clear(siteKey: String, vodId: String) {
+        UserDefaults.standard.removeObject(forKey: storeKey(siteKey: siteKey, vodId: vodId))
+    }
+
+    static func candidates(keyword: String) async -> [MetaCandidate] {
+        let kw = keyword.trimmingCharacters(in: .whitespaces)
+        guard !kw.isEmpty else { return [] }
+        if TMDBSettings.hasKey {
+            let list = await TMDBClient.candidates(keyword: kw)
+            if !list.isEmpty { return list }
+        }
+        return await doubanCandidates(keyword: kw)
+    }
+
+    static func apply(_ c: MetaCandidate) async -> (meta: DetailMeta, cast: [CastPerson]) {
+        if c.source == "tmdb", let id = Int(c.refId) {
+            let meta = await TMDBClient.detailMeta(mediaType: c.mediaType, id: id)
+            let cast = await TMDBClient.castById(mediaType: c.mediaType, id: id)
+            return (meta, cast)
+        }
+        return await doubanMeta(id: c.refId, fallback: c)
+    }
+
+    private static func doubanCandidates(keyword: String) async -> [MetaCandidate] {
+        guard let q = keyword.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let search = await CastPhotos.get("https://m.douban.com/rexxar/api/v2/search/subjects?q=\(q)&type=movie"),
+              let items = (search["subjects"] as? [String: Any])?["items"] as? [[String: Any]]
+        else { return [] }
+        return items.compactMap { item -> MetaCandidate? in
+            guard let t = item["target"] as? [String: Any],
+                  let id = t["id"] as? String, !id.isEmpty, id.allSatisfy(\.isNumber),
+                  let title = t["title"] as? String, !title.isEmpty else { return nil }
+            let year: String
+            if let y = t["year"] as? String { year = y }
+            else if let y = t["year"] as? Int { year = String(y) } else { year = "" }
+            let rating = ((t["rating"] as? [String: Any])?["value"] as? Double) ?? 0
+            let poster = ((t["cover"] as? [String: Any])?["url"] as? String) ?? ""
+            let subtitle = (t["card_subtitle"] as? String) ?? ""
+            return MetaCandidate(source: "douban", mediaType: "douban", refId: id,
+                                 title: title, year: year, rating: rating, poster: poster,
+                                 castLine: subtitle, overview: "")
+        }
+    }
+
+    private static func doubanMeta(id: String, fallback: MetaCandidate)
+        async -> (meta: DetailMeta, cast: [CastPerson]) {
+        var meta = DetailMeta()
+        meta.title = fallback.title
+        meta.poster = fallback.poster
+        meta.rating = fallback.rating
+        meta.date = fallback.year
+        if let d = await CastPhotos.get("https://m.douban.com/rexxar/api/v2/movie/\(id)") {
+            meta.title = (d["title"] as? String) ?? meta.title
+            meta.overview = (d["intro"] as? String) ?? ""
+            if let y = d["year"] as? String, !y.isEmpty { meta.date = y }
+            else if let y = d["year"] as? Int { meta.date = String(y) }
+            meta.genres = (d["genres"] as? [String]) ?? []
+            if let rating = ((d["rating"] as? [String: Any])?["value"] as? Double), rating > 0 {
+                meta.rating = rating
+            }
+            if let cover = d["cover"] as? [String: Any],
+               let large = (cover["image"] as? [String: Any])?["large"] as? [String: Any],
+               let url = large["url"] as? String, !url.isEmpty {
+                meta.poster = url
+            }
+            if let durations = d["durations"] as? [String], let first = durations.first,
+               let mins = Int(first.filter(\.isNumber)), mins > 0 {
+                meta.runtimeMinutes = mins
+            }
+        }
+        var cast: [CastPerson] = []
+        if let celeb = await CastPhotos.get("https://m.douban.com/rexxar/api/v2/movie/\(id)/celebrities") {
+            for (field, role) in [("directors", "导演"), ("actors", "演员")] {
+                for person in (celeb[field] as? [[String: Any]]) ?? [] {
+                    guard let name = person["name"] as? String, !name.isEmpty else { continue }
+                    cast.append(CastPerson(
+                        name: name, role: role,
+                        avatar: ((person["avatar"] as? [String: Any])?["normal"] as? String) ?? "",
+                        character: ((person["roles"] as? [String]) ?? []).first ?? ""))
+                }
+            }
+        }
+        return (meta, cast)
+    }
+}
+
+extension TMDBClient {
+    static func candidates(keyword: String) async -> [MetaCandidate] {
+        guard let obj = await get(path: "/3/search/multi", queryItems: [
+            URLQueryItem(name: "query", value: keyword),
+            URLQueryItem(name: "include_adult", value: "false"),
+            URLQueryItem(name: "page", value: "1"),
+        ]), let results = obj["results"] as? [[String: Any]] else { return [] }
+        return results.compactMap { r -> MetaCandidate? in
+            guard let type = r["media_type"] as? String, type == "movie" || type == "tv",
+                  let id = r["id"] as? Int else { return nil }
+            let title = (r["title"] as? String) ?? (r["name"] as? String) ?? ""
+            guard !title.isEmpty else { return nil }
+            let date = (r["release_date"] as? String) ?? (r["first_air_date"] as? String) ?? ""
+            let posterPath = (r["poster_path"] as? String) ?? ""
+            return MetaCandidate(
+                source: "tmdb", mediaType: type, refId: String(id), title: title,
+                year: String(date.prefix(4)),
+                rating: (r["vote_average"] as? Double) ?? 0,
+                poster: posterPath.isEmpty ? "" : imageURL(path: posterPath, size: "w342"),
+                castLine: type == "tv" ? "剧集" : "电影",
+                overview: (r["overview"] as? String) ?? "")
+        }
+    }
+
+    static func castById(mediaType: String, id: Int) async -> [CastPerson] {
+        guard let credits = await get(path: "/3/\(mediaType)/\(id)/credits") else { return [] }
+        var out: [CastPerson] = []
+        for person in (credits["crew"] as? [[String: Any]]) ?? []
+        where (person["job"] as? String) == "Director" {
+            if let p = castPerson(person, role: "导演") { out.append(p) }
+        }
+        let cast = ((credits["cast"] as? [[String: Any]]) ?? [])
+            .sorted { (($0["order"] as? Int) ?? 999) < (($1["order"] as? Int) ?? 999) }
+        for person in cast {
+            if let p = castPerson(person, role: "演员") { out.append(p) }
+        }
+        return out
     }
 }
