@@ -271,7 +271,7 @@ struct HomeView: View {
         if let site = store.currentSite {
             HStack(spacing: 12) {
                 NavigationLink {
-                    DetailView(site: site, vodId: vod.vodId, autoplay: true)
+                    DetailView(site: site, vodId: vod.vodId, vodName: vod.vodName, autoplay: true)
                 } label: {
                     Label("播放", systemImage: "play.fill")
                         .font(.headline)
@@ -282,7 +282,7 @@ struct HomeView: View {
                 .buttonStyle(.plain)
 
                 NavigationLink {
-                    DetailView(site: site, vodId: vod.vodId)
+                    DetailView(site: site, vodId: vod.vodId, vodName: vod.vodName)
                 } label: {
                     Text("详情")
                         .font(.headline)
@@ -361,7 +361,7 @@ struct HomeView: View {
                     ForEach(row.vods) { vod in
                         NavigationLink {
                             if let site = store.currentSite {
-                                DetailView(site: site, vodId: vod.vodId)
+                                DetailView(site: site, vodId: vod.vodId, vodName: vod.vodName)
                             }
                         } label: {
                             PosterCard(vod: vod, width: UIScreen.main.bounds.width / 3.4)
@@ -395,7 +395,7 @@ struct HomeView: View {
                 ForEach(vods) { vod in
                     NavigationLink {
                         if let site = store.currentSite {
-                            DetailView(site: site, vodId: vod.vodId)
+                            DetailView(site: site, vodId: vod.vodId, vodName: vod.vodName)
                         }
                     } label: {
                         PosterCard(vod: vod)

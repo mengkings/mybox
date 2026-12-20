@@ -2,10 +2,15 @@ import Foundation
 
 enum APIError: LocalizedError {
     case badURL, badData
+    case http(Int, String)
+    case message(String)
     var errorDescription: String? {
         switch self {
         case .badURL: return "地址不正确"
         case .badData: return "源返回数据无法解析"
+        case .http(let code, let body):
+            return "引擎返回 HTTP \(code)" + (body.isEmpty ? "" : "：\(body)")
+        case .message(let m): return m
         }
     }
 }
@@ -80,7 +85,20 @@ struct API {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, _) = try await URLSession.shared.data(for: req)
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if code >= 400 {
+            let text = String(data: data, encoding: .utf8) ?? ""
+            throw APIError.http(code, String(text.prefix(160)))
+        }
+        // 引擎/爬虫以 200 返回 {code:-1,msg:...} 或 {error:...} 时也算失败，带具体原因
+        if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if let msg = (obj["msg"] as? String) ?? (obj["message"] as? String)
+                ?? (obj["error"] as? String), !msg.isEmpty,
+               obj["list"] == nil, obj["class"] == nil {
+                throw APIError.message("\(action) 失败：\(msg)")
+            }
+        }
         return data
     }
 
@@ -138,8 +156,16 @@ struct API {
 
     static func detail(site: Site, vodId: String) async throws -> Vod? {
         if site.isSpider {
-            let resp = try await spiderCMS(site: site, action: "detail", body: ["id": [vodId]])
-            return resp.list.first
+            // 各站 detail 入参不一：id 数组（标准）/ id 字符串 / ids 数组，逐个试；
+            // 全失败抛最后一个具体错误，不再只报「加载失败」
+            var lastError: Error = APIError.message("详情为空（该站可能只是推荐站，无详情）")
+            for body: [String: Any] in [["id": [vodId]], ["id": vodId], ["ids": [vodId]]] {
+                do {
+                    let resp = try await spiderCMS(site: site, action: "detail", body: body)
+                    if let vod = resp.list.first { return vod }
+                } catch { lastError = error }
+            }
+            throw lastError
         }
         let resp = try await cms(site: site, query: ["ac": "detail", "ids": vodId])
         return resp.list.first

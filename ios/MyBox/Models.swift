@@ -98,13 +98,25 @@ struct Vod: Decodable, Identifiable, Hashable {
         case vod_id, vod_name, vod_pic, vod_remarks, vod_year, vod_area
         case type_name, vod_content, vod_actor, vod_director, vod_play_from, vod_play_url
         case vod_score, vod_douban_score, vod_blurb
+        case pic, img, cover, poster, vod_poster, id, name, title
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         if let v = try? c.decode(Int.self, forKey: .vod_id) { vodId = String(v) }
-        else { vodId = (try? c.decode(String.self, forKey: .vod_id)) ?? UUID().uuidString }
-        vodName = (try? c.decode(String.self, forKey: .vod_name)) ?? ""
-        vodPic = (try? c.decode(String.self, forKey: .vod_pic)) ?? ""
+        else { vodId = (try? c.decode(String.self, forKey: .vod_id))
+            ?? (try? c.decode(String.self, forKey: .id)) ?? UUID().uuidString }
+        vodName = (try? c.decode(String.self, forKey: .vod_name))
+            ?? (try? c.decode(String.self, forKey: .name))
+            ?? (try? c.decode(String.self, forKey: .title)) ?? ""
+        // 猫爪各站海报字段不一：vod_pic 为主，pic/img/cover/poster 兜底；
+        // 值可能是 imageProxy 代理地址，RemoteImage 负责解包直连
+        vodPic = [(try? c.decode(String.self, forKey: .vod_pic)),
+                  (try? c.decode(String.self, forKey: .pic)),
+                  (try? c.decode(String.self, forKey: .img)),
+                  (try? c.decode(String.self, forKey: .cover)),
+                  (try? c.decode(String.self, forKey: .poster)),
+                  (try? c.decode(String.self, forKey: .vod_poster))]
+            .compactMap { $0 }.first { !$0.isEmpty } ?? ""
         vodRemarks = (try? c.decode(String.self, forKey: .vod_remarks)) ?? ""
         if let v = try? c.decode(Int.self, forKey: .vod_year) { vodYear = String(v) }
         else { vodYear = (try? c.decode(String.self, forKey: .vod_year)) ?? "" }

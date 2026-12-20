@@ -279,7 +279,7 @@ struct SearchView: View {
                       spacing: 16) {
                 ForEach(Array(filtered.enumerated()), id: \.offset) { _, pair in
                     NavigationLink {
-                        DetailView(site: pair.0, vodId: pair.1.vodId)
+                        DetailView(site: pair.0, vodId: pair.1.vodId, vodName: pair.1.vodName)
                     } label: {
                         PosterCard(vod: pair.1, width: cardWidth, showRating: false)
                             .overlay(alignment: .topTrailing) {
@@ -389,7 +389,7 @@ struct FavoritesView: View {
     private func savedCard(_ item: SavedItem) -> some View {
         if let site = store.supportedSites.first(where: { $0.key == item.siteKey }) {
             NavigationLink {
-                DetailView(site: site, vodId: item.vodId)
+                DetailView(site: site, vodId: item.vodId, vodName: item.vodName)
             } label: {
                 SavedPosterCard(item: item)
             }

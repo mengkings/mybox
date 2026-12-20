@@ -7,6 +7,7 @@ struct RemoteImage: View {
     let urlString: String
     var placeholderIcon: Bool = true
     var contentMode: ContentMode = .fill
+    var onFailure: (() -> Void)? = nil
     @State private var image: UIImage?
 
     var body: some View {
@@ -31,13 +32,50 @@ struct RemoteImage: View {
         var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return nil }
         if s.hasPrefix("//") { s = "https:" + s }
-        if s.hasPrefix("/") { s = "https://tyyswimg3.com" + s }
+        if s.hasPrefix("/imageProxy") || s.hasPrefix("/proxy") || s.hasPrefix("/spider") {
+            s = "http://127.0.0.1:9988" + s
+        } else if s.hasPrefix("/") { s = "https://tyyswimg3.com" + s }
         if !s.hasPrefix("http") { s = "https://" + s }
         return URL(string: s.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? s)
     }
 
+    /// 猫爪引擎海报走 /imageProxy?url=<双重编码的真实图>&customHeaders=<JSON>，
+    /// 引擎对双重编码回 400。解出内层真实图直连，并带上 customHeaders。
+    static func resolve(_ raw: String) -> (url: URL?, headers: [String: String]) {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard s.contains("imageProxy") else { return (normalizedURL(s), [:]) }
+        // 手工拆 query：URLComponents 只解一层，内层仍是 %253A 形式
+        var params: [String: String] = [:]
+        if let q = s.split(separator: "?", maxSplits: 1).last {
+            for pair in q.split(separator: "&") {
+                let kv = pair.split(separator: "=", maxSplits: 1)
+                if kv.count == 2 { params[String(kv[0])] = String(kv[1]) }
+            }
+        }
+        func fullyDecode(_ v: String?) -> String? {
+            guard var cur = v else { return nil }
+            for _ in 0..<3 {
+                guard let dec = cur.removingPercentEncoding, dec != cur else { break }
+                cur = dec
+            }
+            return cur
+        }
+        var headers: [String: String] = [:]
+        if let hRaw = fullyDecode(params["customHeaders"]),
+           let data = hRaw.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            for (k, v) in obj { headers[k] = "\(v)" }
+        }
+        if let inner = fullyDecode(params["url"]), inner.hasPrefix("http") {
+            return (normalizedURL(inner), headers)
+        }
+        // 解不出内层就把单次编码的代理地址发给引擎（不再双重编码）
+        return (normalizedURL(s), headers)
+    }
+
     private func load() async {
-        guard let url = Self.normalizedURL(urlString) else { return }
+        let resolved = Self.resolve(urlString)
+        guard let url = resolved.url else { onFailure?(); return }
         if let cached = ImageCache.shared.object(forKey: url.absoluteString as NSString) {
             image = cached; return
         }
@@ -46,8 +84,11 @@ struct RemoteImage: View {
             req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
                          forHTTPHeaderField: "User-Agent")
             if let host = url.host {
-                req.setValue("https://\(host)/", forHTTPHeaderField: "Referer")
+                req.setValue(host.contains("doubanio.com") ? "https://m.douban.com/movie/" : "https://\(host)/",
+                             forHTTPHeaderField: "Referer")
             }
+            // imageProxy 里带的 customHeaders（Referer/UA 等）优先
+            for (k, v) in resolved.headers { req.setValue(v, forHTTPHeaderField: k) }
             if let (data, resp) = try? await URLSession.shared.data(for: req),
                (resp as? HTTPURLResponse)?.statusCode == 200,
                let img = UIImage(data: data) {
@@ -56,6 +97,7 @@ struct RemoteImage: View {
             }
             if attempt == 0 { try? await Task.sleep(nanoseconds: 600_000_000) }
         }
+        onFailure?()
     }
 }
 

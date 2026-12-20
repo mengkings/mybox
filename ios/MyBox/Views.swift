@@ -10,6 +10,7 @@ struct PosterCard: View {
     var width: CGFloat = PosterCard.gridWidth
     /// 是否显示评分徽章（搜索页右上让给站点名徽章时关掉）
     var showRating: Bool = true
+    @State private var fallbackPic: String?
     /// 3 列网格卡宽：屏宽减左右边距 16×2 与列距 12×2 后均分，写死防封面原图撑爆溢出。
     static var gridWidth: CGFloat {
         (UIScreen.main.bounds.width - 32 - 24) / 3
@@ -17,9 +18,19 @@ struct PosterCard: View {
     var body: some View {
         VStack(alignment: .center, spacing: 6) {
             ZStack(alignment: .bottomLeading) {
-                RemoteImage(urlString: vod.vodPic)
+                RemoteImage(urlString: fallbackPic ?? vod.vodPic) {
+                    // 源站海报空/失效：按片名豆瓣补图
+                    if fallbackPic == nil {
+                        Task { fallbackPic = await PosterArtwork.fetch(title: vod.vodName, year: vod.vodYear) }
+                    }
+                }
                     .frame(width: width, height: width * 1.42)
                     .clipped()
+                    .task {
+                        if vod.vodPic.isEmpty, fallbackPic == nil {
+                            fallbackPic = await PosterArtwork.fetch(title: vod.vodName, year: vod.vodYear)
+                        }
+                    }
                 if !vod.vodRemarks.isEmpty {
                     Text(vod.vodRemarks)
                         .font(.caption2.weight(.medium)).foregroundColor(.white)
@@ -767,6 +778,7 @@ struct DetailView: View {
     @EnvironmentObject var store: Store
     let site: Site
     let vodId: String
+    var vodName: String = ""
     var autoplay: Bool = false
     @State private var vod: Vod?
     @State private var loading = true
@@ -777,6 +789,9 @@ struct DetailView: View {
     @State private var resolveError: String?
     @State private var showSearch = false
     @State private var castPeople: [CastPerson] = []
+    /// 跨站兜底时详情实际来自的站（播放 token 归它管）
+    @State private var detailSite: Site?
+    private var effectiveSite: Site { detailSite ?? site }
 
     var body: some View {
         ZStack {
@@ -823,9 +838,14 @@ struct DetailView: View {
         }
         .task {
             do {
-                vod = try await API.detail(site: site, vodId: vodId)
+                do {
+                    vod = try await API.detail(site: site, vodId: vodId)
+                } catch {
+                    // 推荐站（如豆瓣荐片）无详情：按片名去其他站搜，第一条能出详情的接上
+                    vod = try await crossSiteDetail(originalError: error)
+                }
                 if let vod {
-                    store.addHistory(vod.saved(site: site))
+                    store.addHistory(vod.saved(site: effectiveSite))
                     // 演职人员照片：TMDB 优先、豆瓣补齐，匹配姓名显示头像
                     Task {
                         castPeople = await CastPhotos.fetch(title: vod.vodName, year: vod.vodYear)
@@ -839,6 +859,20 @@ struct DetailView: View {
             }
             loading = false
         }
+    }
+
+    private func crossSiteDetail(originalError: Error) async throws -> Vod {
+        let title = vodName.trimmingCharacters(in: .whitespaces)
+        guard !title.isEmpty else { throw originalError }
+        for other in store.supportedSites where other.key != site.key {
+            guard let hits = try? await API.search(site: other, keyword: title) else { continue }
+            let hit = hits.first { CastPhotos.norm($0.vodName) == CastPhotos.norm(title) } ?? hits.first
+            if let hit, let det = try? await API.detail(site: other, vodId: hit.vodId) {
+                detailSite = other
+                return det
+            }
+        }
+        throw APIError.message("「\(title)」详情加载失败：\(originalError.localizedDescription)；其他站也未搜到可播详情")
     }
 
     /// 海报取色背景：海报全屏放大模糊 + 黑遮罩压暗
@@ -983,10 +1017,10 @@ struct DetailView: View {
             }
             .buttonStyle(.plain)
             Button {
-                store.toggleFavorite(vod.saved(site: site))
+                store.toggleFavorite(vod.saved(site: effectiveSite))
             } label: {
-                iconLabel(icon: store.isFavorite(vod.saved(site: site)) ? "heart.fill" : "heart",
-                          title: store.isFavorite(vod.saved(site: site)) ? "已收藏" : "收藏")
+                iconLabel(icon: store.isFavorite(vod.saved(site: effectiveSite)) ? "heart.fill" : "heart",
+                          title: store.isFavorite(vod.saved(site: effectiveSite)) ? "已收藏" : "收藏")
             }
             .buttonStyle(.plain)
             Menu {
@@ -1088,7 +1122,7 @@ struct DetailView: View {
     // MARK: - 播放
 
     private func firstEpisode(_ vod: Vod) -> (line: (name: String, episodes: [Episode]), ep: Episode, index: Int)? {
-        if site.isSpider {
+        if effectiveSite.isSpider {
             // 猫爪站 token 无可播性可判，直接取第一条线路第一集
             guard let line = vod.lines.first, let ep = line.episodes.first else { return nil }
             return (line, ep, 0)
@@ -1111,18 +1145,18 @@ struct DetailView: View {
     private func play(_ vod: Vod,
                       line: (name: String, episodes: [Episode]),
                       ep: Episode, epIndex: Int) async {
-        if site.isSpider {
+        if effectiveSite.isSpider {
             // 猫爪站：ep.url 是播放 token，先解析真实地址 + headers
             resolving = true
             do {
-                let resolved = try await API.spiderPlay(site: site, flag: line.name, id: ep.url)
+                let resolved = try await API.spiderPlay(site: effectiveSite, flag: line.name, id: ep.url)
                 var it = PlayingItem(title: "\(vod.vodName) \(ep.name)",
                                      candidates: [(label: line.name, url: resolved.url)])
                 it.headers = resolved.headers
                 it.vodName = vod.vodName; it.episodeName = ep.name; it.episodeIndex = epIndex
                 // 播放器内选集的候选是 token、不能直播，猫爪站不提供；
                 // 跨站兜底只用采集站（token 线路播不了）
-                it.excludeSiteKey = site.key
+                it.excludeSiteKey = effectiveSite.key
                 it.fallbackSites = store.supportedSites.filter { !$0.isSpider }
                 resolving = false
                 playing = it
@@ -1155,7 +1189,7 @@ struct DetailView: View {
                               candidates: vod.candidates(episodeName: ep.name, episodeIndex: i))
             }
         }
-        it.excludeSiteKey = site.key
+        it.excludeSiteKey = effectiveSite.key
         it.fallbackSites = store.supportedSites.filter { !$0.isSpider }
         return it
     }

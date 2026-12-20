@@ -346,3 +346,37 @@ enum HeroArtwork {
         return nil
     }
 }
+
+/// 海报补图：源站海报为空/加载失败时按片名查豆瓣封面（免 key）。
+enum PosterArtwork {
+    private static var cache: [String: String] = [:]
+    private static let lock = NSLock()
+    static func fetch(title: String, year: String) async -> String? {
+        let key = CastPhotos.norm(title) + "|" + year
+        lock.lock()
+        if let hit = cache[key] { lock.unlock(); return hit.isEmpty ? nil : hit }
+        lock.unlock()
+        var result = ""
+        let clean = title.trimmingCharacters(in: .whitespaces)
+        if !clean.isEmpty,
+           let q = clean.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+           let search = await CastPhotos.get("https://m.douban.com/rexxar/api/v2/search/subjects?q=\(q)&type=movie"),
+           let items = (search["subjects"] as? [String: Any])?["items"] as? [[String: Any]] {
+            let targets = items.compactMap { $0["target"] as? [String: Any] }
+            let picked = targets.first { CastPhotos.norm(($0["title"] as? String) ?? "") == CastPhotos.norm(clean) && CastPhotos.yearMatch($0, year) }
+                ?? targets.first { CastPhotos.norm(($0["title"] as? String) ?? "") == CastPhotos.norm(clean) }
+                ?? targets.first
+            if let cover = picked?["cover"] as? [String: Any] {
+                result = (cover["url"] as? String) ?? ""
+            }
+            if result.isEmpty, let id = picked?["id"] as? String,
+               let detail = await CastPhotos.get("https://m.douban.com/rexxar/api/v2/movie/\(id)"),
+               let cover = detail["cover"] as? [String: Any],
+               let large = (cover["image"] as? [String: Any])?["large"] as? [String: Any] {
+                result = (large["url"] as? String) ?? ""
+            }
+        }
+        lock.lock(); cache[key] = result; lock.unlock()
+        return result.isEmpty ? nil : result
+    }
+}
