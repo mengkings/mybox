@@ -546,12 +546,23 @@ struct PlayerScreen: View {
         .presentationDetents([.medium])
     }
 
+    /// select(track: some MediaPlayerTrack) 是不透明泛型，tracks 返回的是
+    /// [any MediaPlayerTrack] existential，不能直传；走泛型函数打开 existential。
+    private static func selectTrack<P: MediaPlayerProtocol, T: MediaPlayerTrack>(
+        player: P, track: T
+    ) {
+        player.select(track: track)
+    }
+
     /// 音轨：KSPlayer tracks(mediaType:.audio) 真列表，点选 select(track:)
     private func loadAudioTracks() {
         let tracks = coordinator.playerLayer?.player.tracks(mediaType: .audio) ?? []
         audioNames = tracks.enumerated().map { i, tr in
             let name = tr.name.isEmpty ? "音轨 \(i + 1)" : tr.name
-            return tr.language.isEmpty ? name : "\(name) · \(tr.language)"
+            if let language = tr.language, !language.isEmpty {
+                return "\(name) · \(language)"
+            }
+            return name
         }
     }
 
@@ -567,8 +578,9 @@ struct PlayerScreen: View {
                         Button {
                             let tracks = coordinator.playerLayer?.player
                                 .tracks(mediaType: .audio) ?? []
-                            if tracks.indices.contains(i) {
-                                coordinator.playerLayer?.player.select(track: tracks[i])
+                            if tracks.indices.contains(i),
+                               let player = coordinator.playerLayer?.player {
+                                Self.selectTrack(player: player, track: tracks[i])
                                 audioSelected = i
                             }
                             showAudio = false
