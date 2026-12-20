@@ -19,7 +19,7 @@ struct API {
     /// 共用会话：同主机 8 并发连接、等连接不无限排队，聚合搜索/多行并发不堵
     static let session: URLSession = {
         let cfg = URLSessionConfiguration.default
-        cfg.httpMaximumConnectionsPerHost = 8
+        cfg.httpMaximumConnectionsPerHost = 24 // 猫爪搜索全是 127.0.0.1 同主机，8 会把 95 站搜索堵在队列里
         cfg.timeoutIntervalForRequest = 15
         cfg.timeoutIntervalForResource = 30
         cfg.waitsForConnectivity = false
@@ -155,6 +155,9 @@ struct API {
             }
             return try await spiderCallOnce(site: site, action: action, body: body)
         } catch {
+            // 任务被取消（搜索单站超时竞速/换词重搜）：直接抛，不探活重试，
+            // 否则超时取消会被当连接失败再重试一轮，单站拖住全场
+            if Task.isCancelled || (error as? URLError)?.code == .cancelled { throw error }
             // URLError 无法连接/超时/断开：引擎可能还在起或已回落直连 9988
             guard await CatNodeEngine.waitReady(seconds: 10) else {
                 throw APIError.message("引擎连不上（127.0.0.1:9989 代理与 9988 直连均无响应，引擎未启动或已退出）：\(error.localizedDescription)。到设置看「引擎日志」，或加载失败页锤子清缓存重载")

@@ -180,8 +180,10 @@ private struct ChannelLogo: View {
 // MARK: - 搜索（MiraPlay 风：左侧站点栏 + 右侧 2 列海报网格）
 
 /// 以 sheet 打开（首页顶部搜索钮 / 详情搜索图标），带关闭钮。
-/// 搜 supportedSites 前 12 站并发；左侧栏「全部（n/m）」蓝底白字，
-/// 站点名 + 橙色计数胶囊，点选过滤；右侧卡片右上橙色站点名徽章。
+/// 搜全部启用站（3.0.0 起不再只搜前 12 站）：16 并发滑动窗口限流，
+/// 结果渐进追加、左侧计数实时更新；左侧栏「全部（已完成/总数）」
+/// 蓝底白字（同 MiraPlay 的 83/95），站点名 + 橙色计数胶囊，
+/// 点选过滤；右侧卡片右上橙色站点名徽章。
 struct SearchView: View {
     @EnvironmentObject var store: Store
     @Environment(\.dismiss) private var dismiss
@@ -189,7 +191,11 @@ struct SearchView: View {
     @State private var results: [(Site, Vod)] = []
     @State private var searching = false
     @State private var searched = false
-    @State private var searchedSiteCount = 0
+    /// 本次搜索总站数 / 已完成站数（左侧「全部（x/95）」实时更新）
+    @State private var totalSiteCount = 0
+    @State private var completedSiteCount = 0
+    /// 搜索代次：换词重搜/关页面时旧搜索结果作废，不串结果
+    @State private var searchGeneration = 0
     /// nil = 全部
     @State private var selectedSiteKey: String? = nil
     @State private var showSiteFilter = false
@@ -220,11 +226,17 @@ struct SearchView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 searchBar
+                if searching, totalSiteCount > 0 {
+                    ProgressView(value: Double(completedSiteCount),
+                                 total: Double(totalSiteCount))
+                        .progressViewStyle(.linear)
+                        .tint(.miraBlue)
+                }
                 Divider()
                 if searching && results.isEmpty {
                     VStack(spacing: 12) {
                         ProgressView()
-                        Text("正在搜 \(store.searchSites.count) 个站点…")
+                        Text("正在搜全部 \(totalSiteCount) 个站点（已完成 \(completedSiteCount)）…")
                             .font(.subheadline).foregroundColor(.gray)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -249,6 +261,7 @@ struct SearchView: View {
             .sheet(isPresented: $showSiteFilter) {
                 SearchSiteFilterView()
             }
+            .onDisappear { searchGeneration += 1 }
             .onAppear {
                 if !keyword.trimmingCharacters(in: .whitespaces).isEmpty, !searched {
                     Task { await search() }
@@ -366,7 +379,7 @@ struct SearchView: View {
                 Button {
                     selectedSiteKey = nil
                 } label: {
-                    Text("全部（\(results.count)/\(searchedSiteCount)）")
+                    Text("全部（\(completedSiteCount)/\(totalSiteCount)）")
                         .font(.subheadline.weight(.semibold))
                         .foregroundColor(selectedSiteKey == nil ? .white : .black)
                         .lineLimit(1)
@@ -436,32 +449,71 @@ struct SearchView: View {
         .frame(maxWidth: .infinity)
     }
 
+    /// 单站搜索带 20 秒超时竞速：慢站/死站超时直接放弃（取消请求），
+    /// 不拖住全场；失败/超时都返回空，不报错。
+    private static func searchOne(site: Site, keyword: String) async -> [Vod] {
+        await withTaskGroup(of: [Vod]?.self) { group in
+            group.addTask { try? await API.search(site: site, keyword: keyword) }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: 20_000_000_000)
+                return nil
+            }
+            var out: [Vod] = []
+            for await r in group {
+                if let r { out = r }
+                group.cancelAll()
+                break
+            }
+            return out
+        }
+    }
+
     private func search() async {
         let kw = keyword.trimmingCharacters(in: .whitespaces)
         guard !kw.isEmpty else { return }
+        searchGeneration += 1
+        let generation = searchGeneration
         searching = true
         searched = true
         results = []
         selectedSiteKey = nil
         store.addSearchHistory(kw)
+        // 全部启用站都搜（筛选开关关掉的除外），不再只搜前 12 站
         let sites = store.searchSites
-        searchedSiteCount = sites.count
-        await withTaskGroup(of: [(Site, Vod)].self) { group in
-            for site in sites {
-                group.addTask {
-                    let vods = (try? await API.search(site: site, keyword: kw)) ?? []
-                    return vods.map { (site, $0) }
-                }
+        totalSiteCount = sites.count
+        completedSiteCount = 0
+        var seen = Set<String>()
+        // 16 并发滑动窗口限流：95 站全开会把本地引擎和连接打爆，
+        // 窗口外排队，完成一个补一个；结果渐进追加、计数实时更新
+        let maxConcurrent = 16
+        await withTaskGroup(of: (Site, [Vod]).self) { group in
+            var index = 0
+            func addNext() {
+                guard index < sites.count else { return }
+                let site = sites[index]
+                index += 1
+                group.addTask { (site, await Self.searchOne(site: site, keyword: kw)) }
             }
-            for await batch in group {
-                // 每站最多 30 条 + 去重，慢站不拖累列表渲染
-                for pair in Array(batch.prefix(30))
-                where !results.contains(where: { $0.0.key == pair.0.key && $0.1.vodId == pair.1.vodId }) {
-                    results.append(pair)
+            for _ in 0..<min(maxConcurrent, sites.count) { addNext() }
+            for await (site, vods) in group {
+                // 换词重搜/已关页面：旧结果作废，取消其余在途站
+                guard generation == searchGeneration else {
+                    group.cancelAll()
+                    break
                 }
+                completedSiteCount += 1
+                // 每站最多 100 条（瓜子/易听这类站单站能回几十上百条，
+                // 旧版截 30 条计数对不上 MiraPlay）；同站同 id 去重保留
+                for vod in vods.prefix(100) {
+                    let key = "\(site.key)|\(vod.vodId)"
+                    if seen.insert(key).inserted {
+                        results.append((site, vod))
+                    }
+                }
+                addNext()
             }
         }
-        searching = false
+        if generation == searchGeneration { searching = false }
     }
 }
 
@@ -1186,7 +1238,7 @@ struct SearchSiteFilterView: View {
                         .tint(.miraBlue)
                     }
                 } footer: {
-                    Text("关掉的站不参与搜索。开启的站按顺序最多搜 12 个。")
+                    Text("关掉的站不参与搜索。开启的站全部参与搜索。")
                 }
             }
             .listStyle(.insetGrouped)

@@ -116,9 +116,10 @@ final class Store: ObservableObject {
         return config?.lives.first?.url ?? ""
     }
 
-    /// 参与搜索的站：筛选站源里关掉的不搜，按顺序最多 12 个
+    /// 参与搜索的站：筛选站源里关掉的不搜，其余全部参与（3.0.0 起
+    /// 不再只搜前 12 站，MiraPlay 同源能搜 83/95 站，我们也全搜）
     var searchSites: [Site] {
-        Array(searchableSites.filter { !disabledSearchSites.contains($0.key) }.prefix(12))
+        searchableSites.filter { !disabledSearchSites.contains($0.key) }
     }
 
     func setSearchSite(_ key: String, enabled: Bool) {
