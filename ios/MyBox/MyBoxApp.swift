@@ -98,17 +98,13 @@ struct SplashView: View {
             Color.white.ignoresSafeArea()
             VStack(spacing: 26) {
                 Spacer()
-                // 与 App 图标一致：深色圆角方块 + 红色播放三角
-                ZStack {
-                    RoundedRectangle(cornerRadius: 34)
-                        .fill(Color(red: 0.11, green: 0.11, blue: 0.14))
-                        .frame(width: 148, height: 148)
-                        .shadow(color: .black.opacity(0.16), radius: 20, y: 8)
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 62, weight: .bold))
-                        .foregroundColor(Color(red: 0.90, green: 0.04, blue: 0.08))
-                        .offset(x: 6)
-                }
+                // 与 App 图标一致：翠绿 m（孟伟选定，generate_icon.py 落盘 SplashIcon）
+                Image("SplashIcon")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 148, height: 148)
+                    .clipShape(RoundedRectangle(cornerRadius: 34))
+                    .shadow(color: .black.opacity(0.16), radius: 20, y: 8)
                 Text("mybox")
                     .font(.system(size: 30, weight: .heavy))
                     .foregroundColor(.black)
