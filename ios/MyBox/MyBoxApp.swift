@@ -35,8 +35,12 @@ struct MyBoxApp: App {
     }
 }
 
-/// 发现 / 追剧 / 设置三键自绘液态玻璃放大镜底栏（4.3.0，旧 SDK）；
-/// 直播入口挪到首页顶部（tv 图标，sheet 打开）。搜索从首页顶部打开。
+/// 发现 / 追剧 / 设置三键系统底栏（4.4.0 真原生液态玻璃）；
+/// 直播入口在首页顶部（tv 图标，sheet 打开）。搜索从首页顶部打开。
+/// 闪退排除（4.1.0 教训）：TabView 用最普通结构——启动即建、无条件切换、
+/// 不套 opacity/offset/scale 动画、不嵌 ZStack 切显隐；启动页只是上层
+/// 覆盖、只淡出自身，绝不动画 TabView 本体（iOS 26 液态玻璃底栏是
+/// UIKit 托管，动画其容器在侧载容器里是闪退嫌疑变量）。
 struct RootView: View {
     @EnvironmentObject var store: Store
     @State private var tab = 0
@@ -49,34 +53,24 @@ struct RootView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            // 4.3.0 液态玻璃放大镜底栏（自绘，旧 SDK 可编，不升 SDK 不闪退）：
-            // 不用系统 TabView，三页常驻 ZStack 切显隐（状态/滚动位置保留），
-            // 底栏悬浮其上。启动页期间不建页面（4.2.0 闪退修复保留）。
-            if !showSplash {
-                ZStack {
-                    HomeView(onLive: { showLive = true })
-                        .opacity(tab == 0 ? 1 : 0)
-                        .allowsHitTesting(tab == 0)
-                    FavoritesView()
-                        .opacity(tab == 1 ? 1 : 0)
-                        .allowsHitTesting(tab == 1)
-                    MineView()
-                        .opacity(tab == 2 ? 1 : 0)
-                        .allowsHitTesting(tab == 2)
-                }
-                LiquidGlassTabBar(tab: $tab)
-                    .padding(.bottom, 6)
-            }
+        TabView(selection: $tab) {
+            HomeView(onLive: { showLive = true })
+                .tabItem { Label("发现", systemImage: "play.rectangle.fill") }
+                .tag(0)
+            FavoritesView()
+                .tabItem { Label("追剧", systemImage: "heart.fill") }
+                .tag(1)
+            MineView()
+                .tabItem { Label("设置", systemImage: "gearshape") }
+                .tag(2)
+        }
+        .overlay {
             if showSplash {
                 SplashView(onResetSource: { showResetSource = true })
-                    .transition(.asymmetric(
-                        insertion: .opacity,
-                        removal: .scale(scale: 1.18).combined(with: .opacity)))
+                    .transition(.opacity)
             }
         }
-        .background(Color.miraBackground)
-        .animation(.easeOut(duration: 0.55), value: showSplash)
+        .animation(.easeOut(duration: 0.4), value: showSplash)
         .task {
             try? await Task.sleep(nanoseconds: 1_600_000_000)
             launchSplashDone = true
@@ -87,138 +81,6 @@ struct RootView: View {
         .sheet(isPresented: $showLive) {
             LiveView()
         }
-    }
-}
-
-/// 液态玻璃放大镜底栏（照老板视频：iOS 26 系统底栏同款效果，旧 SDK 自绘）：
-/// - 悬浮玻璃胶囊：ultraThinMaterial + 白色罩层 + 边缘高光描边 + 投影；
-/// - 选中透镜比单格大一圈，按住拖动透镜跟手、放大、横向拉伸，
-///   松手弹簧吸附到最近一键，拖过中线即切页 + 触感；
-/// - 真放大镜：底层灰色图标/文字，上层蓝色图标/文字整体放大 1.22 倍，
-///   用透镜胶囊做 mask 裁切——透镜滑到哪，哪的图标文字就被放大变蓝，
-///   和视频里镜头下放大折射同一原理；
-/// - 透镜边缘：白色高光描边 + 青/品红双色散细边 + 顶部镜面反光。
-/// 流畅度：拖动只改 offset/scale 变换，材质静止不重算，底栏独立小视图，
-/// 拖动状态不触发页面重绘，60fps 跟手。
-struct LiquidGlassTabBar: View {
-    @Binding var tab: Int
-    @State private var dragCenter: CGFloat? = nil
-    @State private var pressing = false
-    @State private var stretch: CGFloat = 1
-
-    private let items: [(String, String)] = [
-        ("发现", "play.rectangle.fill"),
-        ("追剧", "heart.fill"),
-        ("设置", "gearshape"),
-    ]
-    private let cellW: CGFloat = 94
-    private let barH: CGFloat = 68
-    private let pad: CGFloat = 6
-    private var barW: CGFloat { cellW * 3 + pad * 2 }
-    private let lensW: CGFloat = 106
-    private let lensH: CGFloat = 60
-
-    private func center(_ i: Int) -> CGFloat { pad + cellW * CGFloat(i) + cellW / 2 }
-    private var lensCenter: CGFloat { dragCenter ?? center(tab) }
-    private func nearest(_ x: CGFloat) -> Int {
-        min(2, max(0, Int(((x - pad - cellW / 2) / cellW).rounded())))
-    }
-    private var lensScaleX: CGFloat { stretch * (pressing ? 1.07 : 1) }
-    private var lensScaleY: CGFloat { pressing ? 1.10 : 1 }
-
-    var body: some View {
-        ZStack {
-            // 玻璃栏体
-            Capsule()
-                .fill(.ultraThinMaterial)
-                .overlay(Capsule().fill(Color.white.opacity(0.30)))
-                .overlay(
-                    Capsule().stroke(
-                        LinearGradient(colors: [.white.opacity(0.95), .white.opacity(0.25),
-                                                .black.opacity(0.08)],
-                                       startPoint: .top, endPoint: .bottom),
-                        lineWidth: 1))
-                .shadow(color: .black.opacity(0.18), radius: 18, y: 6)
-            // 底层：未选中灰色图标/文字
-            itemRow(color: .black.opacity(0.72), scale: 1)
-            // 放大层：蓝色、放大 1.22 倍，只在透镜内可见（放大镜本体）
-            itemRow(color: .miraBlue, scale: 1.22)
-                .mask {
-                    Capsule()
-                        .frame(width: lensW, height: lensH)
-                        .scaleEffect(x: lensScaleX, y: lensScaleY)
-                        .offset(x: lensCenter - barW / 2)
-                }
-            // 透镜玻璃面：镜面反光 + 高光边 + 色散边
-            Capsule()
-                .fill(LinearGradient(colors: [.white.opacity(0.38), .white.opacity(0.06),
-                                              .white.opacity(0.16)],
-                                     startPoint: .top, endPoint: .bottom))
-                .overlay(Capsule().stroke(Color.cyan.opacity(0.35), lineWidth: 1)
-                    .offset(x: -1))
-                .overlay(Capsule().stroke(Color.magenta.opacity(0.28), lineWidth: 1)
-                    .offset(x: 1))
-                .overlay(Capsule().stroke(Color.white.opacity(0.9), lineWidth: 1.2))
-                .frame(width: lensW, height: lensH)
-                .scaleEffect(x: lensScaleX, y: lensScaleY)
-                .offset(x: lensCenter - barW / 2)
-                .shadow(color: .black.opacity(pressing ? 0.22 : 0.12),
-                        radius: pressing ? 14 : 8, y: 4)
-        }
-        .frame(width: barW, height: barH)
-        .contentShape(Capsule())
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { v in
-                    if !pressing {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.7)) {
-                            pressing = true
-                        }
-                    }
-                    // 移动超过 4pt 才跟手，轻点不跳位、直接滑过去
-                    guard abs(v.translation.width) > 4 else { return }
-                    let x = min(center(2), max(center(0), v.location.x))
-                    dragCenter = x
-                    let d = abs(x - center(nearest(x))) / cellW
-                    stretch = 1 + min(d, 0.5) * 0.22
-                    let n = nearest(x)
-                    if n != tab {
-                        tab = n
-                        UISelectionFeedbackGenerator().selectionChanged()
-                    }
-                }
-                .onEnded { v in
-                    let target = nearest(v.location.x)
-                    if target != tab {
-                        UISelectionFeedbackGenerator().selectionChanged()
-                    }
-                    withAnimation(.spring(response: 0.38, dampingFraction: 0.72)) {
-                        tab = target
-                        dragCenter = nil
-                        pressing = false
-                        stretch = 1
-                    }
-                }
-        )
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("底栏，当前\(items[tab].0)，拖动切换发现、追剧、设置")
-    }
-
-    private func itemRow(color: Color, scale: CGFloat) -> some View {
-        HStack(spacing: 0) {
-            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                VStack(spacing: 3) {
-                    Image(systemName: item.1)
-                        .font(.system(size: 26, weight: .medium))
-                    Text(item.0)
-                        .font(.system(size: 11, weight: .semibold))
-                }
-                .foregroundColor(color)
-                .scaleEffect(scale)
-                .frame(width: cellW, height: barH)
-            }
-        }
-        .frame(width: barW, height: barH)
     }
 }
 
