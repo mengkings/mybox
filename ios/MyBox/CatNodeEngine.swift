@@ -529,7 +529,7 @@ final class CatNodeEngine {
             let d = '';
             resp.on('data', (c) => { d += c; });
             resp.on('end', () => resolve(resp.statusCode === 200 &&
-              (d.includes('ok') || /"run"\s*:\s*true/.test(d))));
+              (d.includes('ok') || /"run"\\s*:\\s*true/.test(d))));
           });
         r.on('error', () => resolve(false));
         r.on('timeout', () => { r.destroy(); resolve(false); });
