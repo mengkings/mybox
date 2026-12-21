@@ -50,12 +50,10 @@ struct RootView: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            // 真液态玻璃底栏：用系统 TabView。iOS 26+ 且以 Xcode 26 SDK
-            // 构建时，系统自动给悬浮液态玻璃栏——按住拖动选中胶囊是
-            // 放大镜（图标/文字在胶囊下放大折射、边缘色散、滑动拉伸），
-            // 与参考视频（App Store 底栏）同一套系统实现，120fps 跟手；
-            // 自绘 ultraThinMaterial+白胶囊做不出折射放大，已弃用。
-            // 低版本 iOS 自动回落系统普通底栏。
+            // 4.2.0 闪退修复：启动页期间不建 TabView。4.1.0 把系统 TabView
+            // 放在启动页下层并做 opacity/offset 动画，容器环境下闪退；
+            // 改为启动页结束后再建 TabView，其余不动。
+            if !showSplash {
             TabView(selection: $tab) {
                 HomeView(onLive: { showLive = true })
                     .tabItem { Label("发现", systemImage: "play.rectangle.fill") }
@@ -68,9 +66,7 @@ struct RootView: View {
                     .tag(2)
             }
             .tint(.miraBlue)
-            // 启动页退场时首页淡入上移接住
-            .opacity(showSplash ? 0 : 1)
-            .offset(y: showSplash ? 26 : 0)
+            }
             if showSplash {
                 SplashView(onResetSource: { showResetSource = true })
                     .transition(.asymmetric(
