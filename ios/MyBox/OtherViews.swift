@@ -633,7 +633,7 @@ struct FavoritesView: View {
                         LazyVStack(spacing: 0) {
                             ForEach(store.history) { item in historyRow(item) }
                         }
-                        .padding(.horizontal, 16).padding(.bottom, 32)
+                        .padding(.horizontal, 16).padding(.bottom, 110)
                     }
                 } else {
                     ScrollView {
@@ -646,7 +646,7 @@ struct FavoritesView: View {
                             }
                         }
                         .padding(.horizontal, 16)
-                        .padding(.bottom, 32)
+                        .padding(.bottom, 110)
                     }
                 }
             }
