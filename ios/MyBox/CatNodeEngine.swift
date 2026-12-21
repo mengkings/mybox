@@ -443,7 +443,9 @@ final class CatNodeEngine {
         if await probe(port: 9989, path: "/health") {
             setActivePort(9989); return true
         }
-        if await probe(port: 9988, path: "/health") || await probe(port: 9988, path: "/check") {
+        let healthAlive = await probe(port: 9988, path: "/health")
+        let checkAlive = healthAlive ? false : await probe(port: 9988, path: "/check")
+        if healthAlive || checkAlive {
             if currentPort != 9988 {
                 log("探活：代理 9989 不通、源直连 9988 通，切换 baseURL 到 9988")
             }
