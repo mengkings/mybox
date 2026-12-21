@@ -35,41 +35,42 @@ struct MyBoxApp: App {
     }
 }
 
-/// MiraPlay 风悬浮玻璃底栏：发现 / 追剧 / 设置三键（视频同款，无直播），
-/// 玻璃拟态胶囊，选中胶囊可拖动跟随手指滑动、图标变蓝，松手吸附切换；
+/// 发现 / 追剧 / 设置三键系统底栏（iOS 26 液态玻璃，见 body 注释）；
 /// 直播入口挪到首页顶部（tv 图标，sheet 打开）。搜索从首页顶部打开。
 struct RootView: View {
     @EnvironmentObject var store: Store
     @State private var tab = 0
     @State private var showResetSource = false
     @State private var showLive = false
-    /// 底栏拖动中的胶囊位置（0~2 小数），nil=停在选中位
-    @State private var dragPos: CGFloat? = nil
     /// 启动 Logo 突出亮 1.6 秒带特效，再进首页（源没加载完则继续盖着显示状态）
     @State private var launchSplashDone = false
     private var showSplash: Bool {
         !launchSplashDone || (!store.configURL.isEmpty && store.config == nil)
     }
-    private let tabs: [(title: String, icon: String)] = [
-        ("发现", "play.rectangle.fill"),
-        ("追剧", "heart.fill"),
-        ("设置", "gearshape"),
-    ]
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            ZStack {
+            // 真液态玻璃底栏：用系统 TabView。iOS 26+ 且以 Xcode 26 SDK
+            // 构建时，系统自动给悬浮液态玻璃栏——按住拖动选中胶囊是
+            // 放大镜（图标/文字在胶囊下放大折射、边缘色散、滑动拉伸），
+            // 与参考视频（App Store 底栏）同一套系统实现，120fps 跟手；
+            // 自绘 ultraThinMaterial+白胶囊做不出折射放大，已弃用。
+            // 低版本 iOS 自动回落系统普通底栏。
+            TabView(selection: $tab) {
                 HomeView(onLive: { showLive = true })
-                    .opacity(tab == 0 ? 1 : 0).allowsHitTesting(tab == 0)
-                FavoritesView().opacity(tab == 1 ? 1 : 0).allowsHitTesting(tab == 1)
-                MineView().opacity(tab == 2 ? 1 : 0).allowsHitTesting(tab == 2)
+                    .tabItem { Label("发现", systemImage: "play.rectangle.fill") }
+                    .tag(0)
+                FavoritesView()
+                    .tabItem { Label("追剧", systemImage: "heart.fill") }
+                    .tag(1)
+                MineView()
+                    .tabItem { Label("设置", systemImage: "gearshape") }
+                    .tag(2)
             }
+            .tint(.miraBlue)
             // 启动页退场时首页淡入上移接住
             .opacity(showSplash ? 0 : 1)
             .offset(y: showSplash ? 26 : 0)
-            floatingBar
-                .opacity(showSplash ? 0 : 1)
-                .offset(y: showSplash ? 18 : 0)
             if showSplash {
                 SplashView(onResetSource: { showResetSource = true })
                     .transition(.asymmetric(
@@ -89,66 +90,6 @@ struct RootView: View {
         .sheet(isPresented: $showLive) {
             LiveView()
         }
-    }
-
-    /// 玻璃底栏：选中胶囊在玻璃条内滑动，拖动时跟随手指、图标按
-    /// 距离渐变变蓝，松手吸附到最近一格并切换（MiraPlay 视频同款）。
-    private var floatingBar: some View {
-        let itemW: CGFloat = 92
-        let barH: CGFloat = 68
-        let pos = dragPos ?? CGFloat(tab)
-        return ZStack(alignment: .leading) {
-            // 选中胶囊（滑动变色层）
-            Capsule()
-                .fill(Color.white.opacity(0.72))
-                .overlay(Capsule().stroke(Color.white.opacity(0.65), lineWidth: 0.8))
-                .shadow(color: .black.opacity(0.10), radius: 8, y: 2)
-                .frame(width: itemW + 14, height: barH - 8)
-                .offset(x: 5 + pos * itemW - 7, y: 4)
-                .scaleEffect(dragPos == nil ? 1 : 1.06)
-            HStack(spacing: 0) {
-                ForEach(Array(tabs.enumerated()), id: \.offset) { i, item in
-                    // 距胶囊越近越蓝（拖动中实时变色）
-                    let closeness = max(0, 1 - abs(pos - CGFloat(i)))
-                    VStack(spacing: 3) {
-                        Image(systemName: item.icon)
-                            .font(.system(size: 26, weight: .semibold))
-                        Text(item.title).font(.system(size: 11, weight: .medium))
-                    }
-                    .frame(width: itemW, height: barH)
-                    .foregroundColor(Color(
-                        red: 0.10 * closeness + 0.25 * (1 - closeness),
-                        green: 0.45 * closeness + 0.25 * (1 - closeness),
-                        blue: 0.95 * closeness + 0.28 * (1 - closeness)))
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) {
-                            tab = i
-                        }
-                    }
-                }
-            }
-        }
-        .frame(width: itemW * 3 + 10, height: barH)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().stroke(Color.white.opacity(0.55), lineWidth: 0.8))
-        .shadow(color: .black.opacity(0.16), radius: 20, y: 8)
-        .padding(.bottom, 8)
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { v in
-                    // 手指位置换算成胶囊位置，夹在 0~2
-                    let x = v.location.x - 5 - itemW / 2
-                    dragPos = min(2, max(0, x / itemW))
-                }
-                .onEnded { _ in
-                    let target = Int((dragPos ?? CGFloat(tab)).rounded())
-                    withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) {
-                        tab = min(2, max(0, target))
-                        dragPos = nil
-                    }
-                }
-        )
     }
 }
 

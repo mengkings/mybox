@@ -276,7 +276,7 @@ struct HomeView: View {
                     .padding(.top, 6)
             }
             .padding(.horizontal, 24)
-            .padding(.bottom, 76)
+            .padding(.bottom, 24)
             .frame(maxWidth: .infinity)
         }
     }
