@@ -399,10 +399,11 @@ struct SearchView: View {
                     } label: {
                         HStack(spacing: 4) {
                             Text(entry.site.cleanName)
-                                .font(.caption.weight(selectedSiteKey == entry.site.key ? .bold : .regular))
+                                .font(.system(size: 13, weight: selectedSiteKey == entry.site.key ? .bold : .regular))
                                 .foregroundColor(selectedSiteKey == entry.site.key ? .miraBlue : .black)
-                                .lineLimit(2)
-                                .multilineTextAlignment(.leading)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                                .truncationMode(.tail)
                             Spacer(minLength: 2)
                             Text("\(entry.count)")
                                 .font(.caption2.weight(.bold))
@@ -421,11 +422,11 @@ struct SearchView: View {
             .padding(8)
         }
         .scrollDismissesKeyboard(.immediately)
-        .frame(width: 110)
+        .frame(width: 134)
     }
 
     private var resultGrid: some View {
-        let cardWidth = (UIScreen.main.bounds.width - 110 - 34) / 2
+        let cardWidth = (UIScreen.main.bounds.width - 134 - 34) / 2
         return ScrollView {
             LazyVGrid(columns: [GridItem(.fixed(cardWidth), spacing: 10),
                                 GridItem(.fixed(cardWidth), spacing: 10)],
