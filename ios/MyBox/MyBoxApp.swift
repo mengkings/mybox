@@ -69,6 +69,11 @@ struct RootView: View {
                 .tabItem { Label("设置", systemImage: "gearshape") }
                 .tag(2)
         }
+        // 5.2.0 底栏下滑收缩成单图标（MiraPlay 截图同款）：系统原生
+        // tabBarMinimizeBehavior=.onScrollDown。旧 SDK 编译没有这个
+        // SwiftUI 修饰符，运行时给底层 UITabBarController 设属性
+        // （rawValue 2=onScrollDown），iOS<26 无此属性自动跳过。
+        .background(TabBarMinimizeInstaller())
         // 4.5.0：启动页消失不做任何动画。4.4.0 的 .animation(value: showSplash)
         // 挂在 TabView 上，进首页那一刻会动画液态玻璃底栏的 UIKit 容器，
         // 在侧载容器里进首页即闪退；启动页改为直接移除，TabView 本体零动画。
@@ -243,5 +248,42 @@ private struct SplashButtonStyle: ButtonStyle {
             .padding(.horizontal, 26).padding(.vertical, 13)
             .background(Color(red: 0.92, green: 0.42, blue: 0.37), in: Capsule())
             .opacity(configuration.isPressed ? 0.75 : 1)
+    }
+}
+
+/// 运行时给 SwiftUI TabView 底层的 UITabBarController 打开
+/// tabBarMinimizeBehavior=.onScrollDown（下滑收缩成单图标、上滑展开）。
+/// 旧 SDK（macos-15，容器不闪退那套）编译期没有此 API，只能运行时设；
+/// 属性不存在（iOS<26）时 responds 检查挡住，绝不 KVC 抛异常。
+private struct TabBarMinimizeInstaller: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        DispatchQueue.main.async { Self.install(from: view) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { Self.install(from: view) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { Self.install(from: view) }
+        return view
+    }
+    func updateUIView(_ uiView: UIView, context: Context) {
+        DispatchQueue.main.async { Self.install(from: uiView) }
+    }
+    private static func install(from view: UIView) {
+        guard let root = view.window?.rootViewController else { return }
+        var stack: [UIViewController] = [root]
+        var seen = Set<ObjectIdentifier>()
+        while let vc = stack.popLast() {
+            guard seen.insert(ObjectIdentifier(vc)).inserted else { continue }
+            if let tab = vc as? UITabBarController {
+                let setter = Selector(("setTabBarMinimizeBehavior:"))
+                if tab.responds(to: setter) {
+                    tab.setValue(NSNumber(value: 2), forKey: "tabBarMinimizeBehavior")
+                }
+                let update = Selector(("setNeedsUpdateOfTabBarMinimizeBehavior"))
+                if tab.responds(to: update) { tab.perform(update) }
+                return
+            }
+            stack.append(contentsOf: vc.children)
+            if let presented = vc.presentedViewController { stack.append(presented) }
+        }
     }
 }

@@ -579,7 +579,7 @@ struct FavoritesView: View {
     @EnvironmentObject var store: Store
     /// 从设置页推入时为 true（复用外层导航栈，避免双导航栏）；底栏 tab 时自带导航栈
     var embedded: Bool = false
-    @State private var segment = 0
+    @State private var segment = 1
     @State private var selecting = false
     @State private var selected: Set<String> = []
 
@@ -597,32 +597,55 @@ struct FavoritesView: View {
 
     private var content: some View {
             VStack(spacing: 14) {
-                Picker("", selection: $segment) {
-                    Text("收藏 \(store.favorites.count)").tag(0)
-                    Text("历史 \(store.history.count)").tag(1)
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 16)
-
-                if segment == 1, !store.history.isEmpty {
-                    HStack(spacing: 16) {
-                        Text("播放历史").font(.headline).foregroundColor(.black)
-                        Spacer()
+                // MiraPlay 追剧页一比一：左玻璃胶囊「播放历史」
+                // （点按切收藏），右胶囊「多选」。
+                HStack {
+                    Button {
+                        segment = segment == 1 ? 0 : 1
+                        selecting = false; selected = []
+                    } label: {
+                        HStack(spacing: 7) {
+                            Image(systemName: segment == 1 ? "clock" : "heart.fill")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundColor(.miraBlue)
+                            Text(segment == 1 ? "播放历史" : "我的收藏")
+                                .font(.system(size: 17, weight: .medium))
+                                .foregroundColor(.black)
+                        }
+                        .padding(.horizontal, 16).frame(height: 48)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay(Capsule().stroke(Color.black.opacity(0.08), lineWidth: 0.5))
+                        .shadow(color: .black.opacity(0.08), radius: 10, y: 2)
+                    }
+                    .buttonStyle(.plain)
+                    Spacer()
+                    if segment == 1, !store.history.isEmpty {
                         if selecting {
                             Button("删除所选(\(selected.count))", role: .destructive) {
                                 store.removeHistory(ids: selected)
                                 selected = []; selecting = false
-                            }.font(.subheadline).disabled(selected.isEmpty)
+                            }
+                            .font(.subheadline).disabled(selected.isEmpty)
                             Button("完成") { selecting = false; selected = [] }
                                 .font(.subheadline)
                         } else {
-                            Button("多选") { selecting = true }.font(.subheadline)
-                            Button("清空历史", role: .destructive) { store.clearHistory() }
-                                .font(.subheadline)
+                            Button {
+                                selecting = true
+                            } label: {
+                                Text("多选")
+                                    .font(.system(size: 17, weight: .medium))
+                                    .foregroundColor(.black)
+                                    .padding(.horizontal, 20).frame(height: 48)
+                                    .background(.ultraThinMaterial, in: Capsule())
+                                    .overlay(Capsule().stroke(Color.black.opacity(0.08), lineWidth: 0.5))
+                                    .shadow(color: .black.opacity(0.08), radius: 10, y: 2)
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
-                    .padding(.horizontal, 16)
                 }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
 
                 if items.isEmpty {
                     Text(segment == 0 ? "暂无收藏，详情页点「收藏」加入" : "暂无观看历史")
@@ -633,7 +656,7 @@ struct FavoritesView: View {
                         LazyVStack(spacing: 0) {
                             ForEach(store.history) { item in historyRow(item) }
                         }
-                        .padding(.horizontal, 16).padding(.bottom, 110)
+                        .padding(.horizontal, 16).padding(.bottom, 40)
                     }
                 } else {
                     ScrollView {
@@ -646,13 +669,12 @@ struct FavoritesView: View {
                             }
                         }
                         .padding(.horizontal, 16)
-                        .padding(.bottom, 110)
+                        .padding(.bottom, 40)
                     }
                 }
             }
-            .padding(.top, 8)
-            .background(Color.miraBackground)
-            .navigationTitle("追剧")
+            .background(Color.white)
+            .toolbar(embedded ? .automatic : .hidden, for: .navigationBar)
     }
 
     private func fmtTime(_ s: Double?) -> String {
@@ -672,11 +694,21 @@ struct FavoritesView: View {
                     .foregroundColor(selected.contains(item.id) ? .miraBlue : .gray)
                     .padding(.top, 40)
             }
-            RemoteImage(urlString: item.vodPic)
-                .frame(width: 86, height: 122).clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+            ZStack(alignment: .topTrailing) {
+                RemoteImage(urlString: item.vodPic)
+                    .frame(width: 92, height: 130).clipped()
+                if !item.remarks.isEmpty {
+                    Text(item.remarks)
+                        .font(.caption2.weight(.bold)).foregroundColor(.white)
+                        .lineLimit(1)
+                        .padding(.horizontal, 6).padding(.vertical, 3)
+                        .background(Color.miraOrange, in: RoundedRectangle(cornerRadius: 5))
+                        .padding(5)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 10))
             VStack(alignment: .leading, spacing: 5) {
-                Text(item.vodName).font(.headline).foregroundColor(.black).lineLimit(1)
+                Text(item.vodName).font(.system(size: 18, weight: .semibold)).foregroundColor(.black).lineLimit(1)
                 Text("站源：\(item.siteName)").font(.subheadline).foregroundColor(.gray)
                 if let line = item.lineName, !line.isEmpty {
                     Text("线路：\(line)").font(.subheadline).foregroundColor(.gray)
@@ -786,7 +818,20 @@ struct MineView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    sectionTitle("视频源")
+                    // MiraPlay 设置页一比一：顶部白胶囊卡 + 分组大圆角白卡
+                    HStack(spacing: 8) {
+                        Image(systemName: "crown.fill")
+                            .font(.title3).foregroundColor(.miraBlue)
+                        Text("mybox").font(.system(size: 19, weight: .semibold))
+                            .foregroundColor(.black)
+                        Spacer()
+                        Text(appVersion).foregroundColor(.gray)
+                    }
+                    .padding(.horizontal, 18).frame(height: 58)
+                    .background(Color.white, in: Capsule())
+                    .shadow(color: .black.opacity(0.05), radius: 8, y: 2)
+
+                    sectionTitle("源地址")
                     card {
                         Button {
                             showSourceSettings = true
@@ -796,7 +841,7 @@ struct MineView: View {
                                     .font(.title3).foregroundColor(.miraBlue)
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(currentSourceName)
-                                        .font(.body.weight(.medium)).foregroundColor(.black)
+                                        .font(.body.weight(.medium)).foregroundColor(.miraBlue)
                                         .lineLimit(1)
                                     Text(store.configURL.isEmpty ? "点按设置视频源" : store.configURL)
                                         .font(.caption).foregroundColor(.gray)
@@ -826,7 +871,7 @@ struct MineView: View {
                             .padding(.horizontal, 16).padding(.vertical, 10)
                     }
 
-                    sectionTitle("直播源")
+                    sectionTitle("首页")
                     card {
                         VStack(alignment: .leading, spacing: 10) {
                             TextField("https://…/live.txt 或 .m3u（留空用视频源自带）", text: $liveInput)
@@ -852,7 +897,7 @@ struct MineView: View {
                         .padding(16)
                     }
 
-                    sectionTitle("播放器")
+                    sectionTitle("播放")
                     card {
                         NavigationLink {
                             PlayerSettingsHomeView()
@@ -876,7 +921,7 @@ struct MineView: View {
                         .buttonStyle(.plain)
                     }
 
-                    sectionTitle("配置中心与弹幕")
+                    sectionTitle("配置")
                     card {
                         Button { showConfigCenter = true } label: {
                             HStack(spacing: 12) {
@@ -909,7 +954,7 @@ struct MineView: View {
                         }.buttonStyle(.plain)
                     }
 
-                    sectionTitle("我的追剧")
+                    sectionTitle("数据")
                     card {
                         NavigationLink {
                             FavoritesView(embedded: true)
@@ -966,10 +1011,10 @@ struct MineView: View {
                     Color.clear.frame(height: 110)
                 }
                 .padding(.horizontal, 16)
-                .padding(.top, 6)
+                .padding(.top, 14)
             }
             .background(Color.miraBackground)
-            .navigationTitle("设置")
+            .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $showSourceSettings) {
                 SourceSettingsView()
             }
@@ -1007,14 +1052,15 @@ struct MineView: View {
 
     private func sectionTitle(_ title: String) -> some View {
         Text(title)
-            .font(.footnote.weight(.semibold))
+            .font(.system(size: 17, weight: .semibold))
             .foregroundColor(.gray)
-            .padding(.leading, 4)
+            .padding(.leading, 6)
+            .padding(.top, 6)
     }
 
     private func card<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         VStack(spacing: 0) { content() }
-            .background(Color.white, in: RoundedRectangle(cornerRadius: 16))
+            .background(Color.white, in: RoundedRectangle(cornerRadius: 24))
             .shadow(color: .black.opacity(0.05), radius: 8, y: 2)
     }
 }

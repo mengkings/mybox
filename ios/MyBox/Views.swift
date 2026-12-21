@@ -13,6 +13,9 @@ struct PosterCard: View {
     var width: CGFloat = PosterCard.gridWidth
     /// 是否显示评分徽章（搜索页右上让给站点名徽章时关掉）
     var showRating: Bool = true
+    /// 首页栏目行照 MiraPlay 只显示片名（无年份/类型副行、无备注徽章）
+    var showSubtitle: Bool = true
+    var showRemarks: Bool = true
     @State private var fallbackPic: String?
     /// 3 列网格卡宽：屏宽减左右边距 16×2 与列距 12×2 后均分，写死防封面原图撑爆溢出。
     static var gridWidth: CGFloat {
@@ -34,7 +37,7 @@ struct PosterCard: View {
                             fallbackPic = await PosterArtwork.fetch(title: vod.vodName, year: vod.vodYear)
                         }
                     }
-                if !vod.vodRemarks.isEmpty {
+                if showRemarks, !vod.vodRemarks.isEmpty {
                     Text(vod.vodRemarks)
                         .font(.caption2.weight(.medium)).foregroundColor(.white)
                         .lineLimit(1)
@@ -56,7 +59,7 @@ struct PosterCard: View {
                 .lineLimit(1)
                 .frame(width: width)
             let sub = [vod.vodYear, vod.typeName].filter { !$0.isEmpty }.joined(separator: " · ")
-            if !sub.isEmpty {
+            if showSubtitle, !sub.isEmpty {
                 Text(sub)
                     .font(.caption).foregroundColor(.gray)
                     .multilineTextAlignment(.center)
@@ -73,7 +76,7 @@ struct PosterCard: View {
 struct RatingBadge: View {
     let text: String
     var body: some View {
-        Text("评分：\(text)")
+        Text("评分:\(text)")
             .font(.caption2.weight(.bold))
             .foregroundColor(.white)
             .padding(.horizontal, 6).padding(.vertical, 3)
