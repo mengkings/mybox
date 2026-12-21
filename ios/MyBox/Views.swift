@@ -177,6 +177,19 @@ struct PlayerScreen: View {
     @State private var audioSelected = 0
     /// 是否要求横屏（进播放默认横屏，旋转钮可切竖屏）
     @State private var wantsLandscape = true
+    // 4.7.0: scrub thumbnail / gesture feedback / skip+next / now playing
+    @State private var scrubThumb: UIImage?
+    @State private var thumbAssetURL = ""
+    @State private var lastThumbAt = Date.distantPast
+    @State private var lastThumbTime: Double = -999
+    @State private var feedbackIcon = ""
+    @State private var feedbackText = ""
+    @State private var feedbackValue: Double? = nil
+    @State private var feedbackTask: Task<Void, Never>?
+    @State private var introDismissedFor = ""
+    @State private var nextDismissedFor = ""
+    @State private var artwork: UIImage?
+    @State private var lastNowPlayingAt: Double = -999
     /// 容器环境拒绝系统旋转时的兜底：整页旋转 90° 显示横屏
     @State private var fallbackRotate = false
 
@@ -214,6 +227,10 @@ struct PlayerScreen: View {
                         if tot > 0, tot < 1e9 { total = tot }
                         saveProgress(cur: cur, tot: tot)
                         checkSkipIntroOutro(cur: cur, tot: tot)
+                        if abs(cur - lastNowPlayingAt) >= 5 {
+                            lastNowPlayingAt = cur
+                            updateNowPlaying()
+                        }
                     }
                     .onFinish { _, error in
                         if let error { handleError(error.localizedDescription) }
@@ -228,12 +245,10 @@ struct PlayerScreen: View {
             if DanmakuSettings.enabled, !item.isLive, !danmaku.isEmpty {
                 DanmakuOverlay(comments: danmaku, current: current)
             }
-            if let hintText, PlayerSettings.gestureHint {
-                Text(hintText)
-                    .font(.headline).foregroundColor(.white)
-                    .padding(.horizontal, 18).padding(.vertical, 10)
-                    .background(Color.black.opacity(0.65), in: Capsule())
-            }
+            gestureFeedbackOverlay
+            scrubPreviewOverlay
+            skipIntroOverlay
+            nextEpisodeOverlay
             subtitleOverlay
             logoOverlay
             if isBuffering || !isReady {
@@ -285,6 +300,8 @@ struct PlayerScreen: View {
             reloadDanmaku(episode: item.episodeName)
             UIDevice.current.isBatteryMonitoringEnabled = true
             refreshStatusBar()
+            setupRemoteCommands()
+            loadArtwork()
         }
         .task {
             while !Task.isCancelled {
@@ -299,6 +316,8 @@ struct PlayerScreen: View {
             }
         }
         .onDisappear {
+            teardownRemoteCommands()
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             hideTask?.cancel()
             coordinator.resetPlayer()
             wantsLandscape = false
@@ -540,11 +559,14 @@ struct PlayerScreen: View {
                     scrubbing = true
                     let f = min(1, max(0, v.location.x / w))
                     scrubValue = f * max(total, 0)
+                    requestThumb(at: scrubValue)
                 }
                 .onEnded { _ in
+                    // 松手才跳：拖动中只出预览，不 seek
                     scrubbing = false
                     coordinator.seek(time: scrubValue)
                     current = scrubValue
+                    updateNowPlaying()
                     scheduleHide()
                 })
         }
@@ -795,6 +817,10 @@ struct PlayerScreen: View {
             handleError("兼容内核加载失败")
         case .playedToTheEnd:
             isPlaying = false
+            updateNowPlaying()
+            if nextDismissedFor != episodeKey, let next = nextEpisode {
+                playEpisode(next)
+            }
         default:
             break
         }
@@ -927,7 +953,8 @@ struct PlayerScreen: View {
                    Date().timeIntervalSince(start.time) > 0.45 {
                     longPressing = true
                     coordinator.playbackRate = Float(PlayerSettings.longPressRate)
-                    hintText = "\(Self.rateText(Float(PlayerSettings.longPressRate)))x"
+                    showFeedback(icon: "forward.fill",
+                                 text: "\(Self.rateText(Float(PlayerSettings.longPressRate)))x")
                 }
                 if slideMode == nil, moved > 14 {
                     if abs(dx) > abs(dy), PlayerSettings.slideProgress, !item.isLive {
@@ -942,15 +969,17 @@ struct PlayerScreen: View {
                 case "progress":
                     let span = max(total, 1)
                     slideTarget = min(max(start.current + Double(dx) / 300 * min(span, 600), 0), span)
-                    hintText = "\(Self.fmt(slideTarget)) / \(Self.fmt(total))"
+                    requestThumb(at: slideTarget)
                 case "brightness":
                     let b = min(max(start.brightness - dy / 350, 0.05), 1)
                     UIScreen.main.brightness = b
-                    hintText = "亮度 \(Int(b * 100))%"
+                    showFeedback(icon: "sun.max.fill", text: "亮度 \(Int(b * 100))%",
+                                 value: Double(b))
                 case "volume":
                     let vol = min(max(start.volume - Float(dy) / 350, 0), 1)
                     coordinator.playerLayer?.player.playbackVolume = vol
-                    hintText = "音量 \(Int(vol * 100))%"
+                    showFeedback(icon: vol == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                                 text: "音量 \(Int(vol * 100))%", value: Double(vol))
                 default:
                     break
                 }
@@ -961,16 +990,17 @@ struct PlayerScreen: View {
                 if longPressing {
                     longPressing = false
                     coordinator.playbackRate = rate
-                    hintText = nil
+                    clearFeedbackSoon()
                     return
                 }
                 if slideMode == "progress" {
                     coordinator.seek(time: slideTarget)
                     current = slideTarget
+                    updateNowPlaying()
                 }
                 let wasSlide = slideMode != nil
                 slideMode = nil
-                hintText = nil
+                if wasSlide { clearFeedbackSoon() }
                 guard !wasSlide, let start,
                       Date().timeIntervalSince(start.time) < 0.35,
                       hypot(v.translation.width, v.translation.height) < 10
@@ -1008,10 +1038,17 @@ struct PlayerScreen: View {
     private func doAction(_ action: String, at loc: CGPoint, isDouble: Bool) {
         switch action {
         case "showHide": toggleControls()
-        case "playPause": togglePlay()
+        case "playPause":
+            togglePlay()
+            showFeedback(icon: isPlaying ? "play.fill" : "pause.fill",
+                         text: isPlaying ? "播放" : "暂停")
+            clearFeedbackSoon()
         case "seek":
             let left = loc.x < UIScreen.main.bounds.width / 2
             seekBy(left ? -PlayerSettings.seekStep : PlayerSettings.seekStep)
+            showFeedback(icon: left ? "gobackward" : "goforward",
+                         text: "\(left ? "-" : "+")\(Int(PlayerSettings.seekStep))秒")
+            clearFeedbackSoon()
         default: break
         }
     }
@@ -1056,37 +1093,288 @@ struct PlayerScreen: View {
         }
     }
 
+    private var episodeKey: String { "\(episodeName)-\(index)" }
+    private var nextEpisode: EpisodeOption? {
+        guard let i = item.episodes.firstIndex(where: { $0.name == episodeName }),
+              i + 1 < item.episodes.count else { return nil }
+        return item.episodes[i + 1]
+    }
+    private var introTarget: Double {
+        PlayerSettings.skipIntro > 0 ? PlayerSettings.skipIntro : 90
+    }
+    private var showSkipIntroButton: Bool {
+        !item.isLive && isReady && total > introTarget + 60
+            && current < introTarget && introDismissedFor != episodeKey
+    }
+    private var nextWindow: Double {
+        PlayerSettings.skipOutro > 0 ? PlayerSettings.skipOutro : 15
+    }
+    private var showNextCard: Bool {
+        !item.isLive && nextEpisode != nil && total > 60
+            && total - current <= nextWindow && total - current > 0
+            && nextDismissedFor != episodeKey
+    }
+
+    @ViewBuilder
+    private var gestureFeedbackOverlay: some View {
+        if !feedbackText.isEmpty {
+            VStack(spacing: 8) {
+                Image(systemName: feedbackIcon.isEmpty ? "hand.tap.fill" : feedbackIcon)
+                    .font(.system(size: 30, weight: .semibold))
+                Text(feedbackText).font(.headline).monospacedDigit()
+                if let v = feedbackValue {
+                    Capsule().fill(Color.white.opacity(0.3))
+                        .frame(width: 120, height: 5)
+                        .overlay(alignment: .leading) {
+                            Capsule().fill(Color.white)
+                                .frame(width: 120 * min(max(v, 0), 1), height: 5)
+                        }
+                }
+            }
+            .foregroundColor(.white)
+            .padding(.horizontal, 22).padding(.vertical, 16)
+            .background(Color.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 16))
+            .allowsHitTesting(false)
+            .transition(.opacity)
+        }
+    }
+
+    private func showFeedback(icon: String, text: String, value: Double? = nil) {
+        feedbackTask?.cancel()
+        feedbackIcon = icon; feedbackText = text; feedbackValue = value
+    }
+    private func clearFeedbackSoon() {
+        feedbackTask?.cancel()
+        feedbackTask = Task {
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            if !Task.isCancelled {
+                withAnimation(.easeOut(duration: 0.2)) { feedbackText = "" }
+            }
+        }
+    }
+
+    /// 拖进度缩略图预览：浮画面+时间，松手才跳。
+    /// AVAssetImageGenerator 抽帧（m3u8/mp4）；抽不到回落海报，不盲拖。
+    @ViewBuilder
+    private var scrubPreviewOverlay: some View {
+        let active = scrubbing || slideMode == "progress"
+        if active, !item.isLive {
+            let t = scrubbing ? scrubValue : slideTarget
+            VStack {
+                Spacer()
+                VStack(spacing: 6) {
+                    ZStack {
+                        Color.black
+                        if let scrubThumb {
+                            Image(uiImage: scrubThumb).resizable()
+                                .aspectRatio(contentMode: .fill)
+                        } else if !item.poster.isEmpty {
+                            RemoteImage(urlString: item.poster, placeholderIcon: false)
+                        }
+                    }
+                    .frame(width: 168, height: 95)
+                    .clipped()
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10)
+                        .stroke(Color.white.opacity(0.85), lineWidth: 1.5))
+                    Text("\(Self.fmt(t)) / \(Self.fmt(total))")
+                        .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                        .foregroundColor(.white)
+                }
+                .padding(8)
+                .background(Color.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 14))
+                .padding(.bottom, 150)
+            }
+            .allowsHitTesting(false)
+        }
+    }
+
+    private func requestThumb(at time: Double) {
+        guard let cand = all[safe: index],
+              let u = Self.normalizedURL(cand.url) else { return }
+        let now = Date()
+        guard now.timeIntervalSince(lastThumbAt) > 0.3,
+              abs(time - lastThumbTime) > 2 else { return }
+        lastThumbAt = now; lastThumbTime = time
+        let headers = item.headers
+        DispatchQueue.global(qos: .userInitiated).async {
+            let asset = AVURLAsset(url: u, options: [
+                "AVURLAssetHTTPHeaderFieldsKey": headers])
+            let gen = AVAssetImageGenerator(asset: asset)
+            gen.appliesPreferredTrackTransform = true
+            gen.maximumSize = CGSize(width: 336, height: 190)
+            gen.requestedTimeToleranceBefore = CMTime(seconds: 5, preferredTimescale: 600)
+            gen.requestedTimeToleranceAfter = CMTime(seconds: 5, preferredTimescale: 600)
+            let cm = CMTime(seconds: max(time, 0), preferredTimescale: 600)
+            if let cg = try? gen.copyCGImage(at: cm, actualTime: nil) {
+                let img = UIImage(cgImage: cg)
+                DispatchQueue.main.async { scrubThumb = img }
+            }
+        }
+    }
+
+    /// 跳过片头钮：片头区间内右下淡入，不挡字幕（字幕在中下），点按跳到片头尾
+    @ViewBuilder
+    private var skipIntroOverlay: some View {
+        if showSkipIntroButton {
+            VStack {
+                Spacer()
+                HStack {
+                    Spacer()
+                    Button {
+                        introDismissedFor = episodeKey
+                        coordinator.seek(time: introTarget)
+                        current = introTarget
+                        updateNowPlaying()
+                        scheduleHide()
+                    } label: {
+                        Label("跳过片头", systemImage: "forward.end.fill")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 16).padding(.vertical, 10)
+                            .background(Color.black.opacity(0.68), in: Capsule())
+                            .overlay(Capsule().stroke(Color.white.opacity(0.5), lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.trailing, 26).padding(.bottom, 118)
+            }
+            .transition(.opacity)
+            .animation(.easeInOut(duration: 0.25), value: showSkipIntroButton)
+        }
+    }
+
+    /// 下集倒计时卡：片尾窗口右下淡入（避开字幕区），到时自动连播，可取消/立即播
+    @ViewBuilder
+    private var nextEpisodeOverlay: some View {
+        if showNextCard, let next = nextEpisode {
+            VStack {
+                Spacer()
+                HStack {
+                    Spacer()
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("下一集 \(next.name)")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(.white).lineLimit(1)
+                        Text("\(max(Int(ceil(total - current)), 0)) 秒后自动播放")
+                            .font(.system(size: 12).monospacedDigit())
+                            .foregroundColor(.white.opacity(0.8))
+                        HStack(spacing: 10) {
+                            Button("立即播放") { playEpisode(next) }
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundColor(.black)
+                                .padding(.horizontal, 14).padding(.vertical, 7)
+                                .background(Color.white, in: Capsule())
+                            Button("取消") { nextDismissedFor = episodeKey }
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 14).padding(.vertical, 7)
+                                .background(Color.white.opacity(0.22), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(14)
+                    .frame(maxWidth: 240, alignment: .leading)
+                    .background(Color.black.opacity(0.72),
+                                in: RoundedRectangle(cornerRadius: 14))
+                }
+                .padding(.trailing, 26).padding(.bottom, 118)
+            }
+            .transition(.opacity)
+            .animation(.easeInOut(duration: 0.25), value: showNextCard)
+        }
+    }
+
+    private func loadArtwork() {
+        guard artwork == nil, !item.poster.isEmpty else { return }
+        let poster = item.poster
+        Task {
+            if let data = try? await API.fetchData(poster, timeout: 10),
+               let img = UIImage(data: data) {
+                artwork = img
+                updateNowPlaying()
+            }
+        }
+    }
+
+    /// 锁屏大卡+控制中心小卡：标题/集名/封面/进度/速率全喂系统
     private func updateNowPlaying() {
         guard PlayerSettings.controlCenter else {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             return
         }
         var info: [String: Any] = [
-            MPMediaItemPropertyTitle: title,
+            MPMediaItemPropertyTitle: item.vodName.isEmpty ? title : item.vodName,
+            MPMediaItemPropertyArtist: episodeName.isEmpty ? item.episodeName : episodeName,
+            MPMediaItemPropertyAlbumTitle: item.vodName,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(rate) : 0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: Double(rate),
             MPNowPlayingInfoPropertyElapsedPlaybackTime: current,
+            MPNowPlayingInfoPropertyIsLiveStream: item.isLive,
         ]
         if total > 0 { info[MPMediaItemPropertyPlaybackDuration] = total }
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        if let artwork {
+            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(
+                boundsSize: artwork.size) { _ in artwork }
+        }
+        let center = MPNowPlayingInfoCenter.default()
+        center.nowPlayingInfo = info
+        center.playbackState = isPlaying ? .playing : .paused
+    }
+
+    private func setupRemoteCommands() {
+        guard PlayerSettings.controlCenter else { return }
+        let c = MPRemoteCommandCenter.shared()
+        c.playCommand.isEnabled = true
+        c.pauseCommand.isEnabled = true
+        c.togglePlayPauseCommand.isEnabled = true
+        c.nextTrackCommand.isEnabled = nextEpisode != nil
+        c.previousTrackCommand.isEnabled = true
+        c.changePlaybackPositionCommand.isEnabled = !item.isLive
+        c.skipForwardCommand.isEnabled = !item.isLive
+        c.skipBackwardCommand.isEnabled = !item.isLive
+        c.skipForwardCommand.preferredIntervals = [15]
+        c.skipBackwardCommand.preferredIntervals = [15]
+        c.playCommand.addTarget { _ in
+            coordinator.playerLayer?.play(); isPlaying = true; updateNowPlaying(); return .success
+        }
+        c.pauseCommand.addTarget { _ in
+            coordinator.playerLayer?.pause(); isPlaying = false; updateNowPlaying(); return .success
+        }
+        c.togglePlayPauseCommand.addTarget { _ in togglePlay(); return .success }
+        c.nextTrackCommand.addTarget { _ in
+            if let next = nextEpisode { playEpisode(next); return .success }
+            return .noSuchContent
+        }
+        c.previousTrackCommand.addTarget { _ in seekBy(-15); return .success }
+        c.skipForwardCommand.addTarget { _ in seekBy(15); return .success }
+        c.skipBackwardCommand.addTarget { _ in seekBy(-15); return .success }
+        c.changePlaybackPositionCommand.addTarget { event in
+            guard let e = event as? MPChangePlaybackPositionCommandEvent else {
+                return .commandFailed
+            }
+            coordinator.seek(time: e.positionTime)
+            current = e.positionTime
+            updateNowPlaying()
+            return .success
+        }
+    }
+
+    private func teardownRemoteCommands() {
+        let c = MPRemoteCommandCenter.shared()
+        [c.playCommand, c.pauseCommand, c.togglePlayPauseCommand,
+         c.nextTrackCommand, c.previousTrackCommand,
+         c.changePlaybackPositionCommand, c.skipForwardCommand,
+         c.skipBackwardCommand].forEach { $0.removeTarget(nil) }
     }
 
     private func checkSkipIntroOutro(cur: Double, tot: Double) {
         guard !item.isLive, tot > 60 else { return }
-        let key = "\(episodeName)-\(index)"
-        let intro = PlayerSettings.skipIntro
-        if intro > 0, cur > 0.5, cur < intro, skippedIntroFor != key {
-            skippedIntroFor = key
-            coordinator.seek(time: intro)
-            current = intro
-            return
-        }
-        let outro = PlayerSettings.skipOutro
-        if outro > 0, tot - cur <= outro, tot - cur > 1, skippedOutroFor != key {
-            skippedOutroFor = key
-            if let i = item.episodes.firstIndex(where: { $0.name == episodeName }),
-               i + 1 < item.episodes.count {
-                playEpisode(item.episodes[i + 1])
-            }
+        // 片头改手动钮（skipIntroOverlay），不再自动跳；
+        // 片尾倒计时卡到时自动连播（取消过则不连）
+        if tot - cur <= 0.6, nextDismissedFor != episodeKey,
+           let next = nextEpisode {
+            playEpisode(next)
         }
     }
 
@@ -1155,7 +1443,7 @@ struct PlayerScreen: View {
         options.appendHeader(merged)
         options.canStartPictureInPictureAutomaticallyFromInline = PlayerSettings.autoPiP
         options.asynchronousDecompression = PlayerSettings.asyncDecode
-        options.registerRemoteControll = PlayerSettings.controlCenter
+        options.registerRemoteControll = false // 4.7.0 自有 MPRemoteCommandCenter，防双注册
         options.startPlayRate = Float(PlayerSettings.defaultRate)
         if PlayerSettings.precache {
             options.preferredForwardBufferDuration = 10
@@ -1275,6 +1563,7 @@ struct DetailView: View {
     @State private var showMetaMatch = false
     @State private var showDownload = false
     @State private var showEpisodeGrid = false
+    @State private var selectedPerson: CastPerson?
     @State private var scrapeOn = MetaMatch.scrapeEnabled
     @State private var posterFallback = ""
 @State private var castPeople: [CastPerson] = []
@@ -1349,6 +1638,9 @@ struct DetailView: View {
             MetaMatchSheet(initialKeyword: displayName) { candidate in
                 Task { await applyManualMatch(candidate) }
             }
+        }
+        .sheet(item: $selectedPerson) { person in
+            PersonSheet(person: person, workTitle: displayName)
         }
         .sheet(isPresented: $showDownload) {
             if let vod { downloadSheet(vod) }
@@ -1922,9 +2214,9 @@ struct DetailView: View {
                     HStack(alignment: .top, spacing: 12) {
                         ForEach(0..<5, id: \.self) { _ in
                             VStack(alignment: .leading, spacing: 6) {
-                                RoundedRectangle(cornerRadius: 14)
+                                Circle()
                                     .fill(Color.white.opacity(0.14))
-                                    .frame(width: 88, height: 88)
+                                    .frame(width: 72, height: 72)
                                 RoundedRectangle(cornerRadius: 4)
                                     .fill(Color.white.opacity(0.14))
                                     .frame(width: 52, height: 12)
@@ -1932,7 +2224,7 @@ struct DetailView: View {
                                     .fill(Color.white.opacity(0.10))
                                     .frame(width: 38, height: 11)
                             }
-                            .frame(width: 88)
+                            .frame(width: 80)
                         }
                     }
                     .padding(.horizontal, 16)
@@ -1953,33 +2245,28 @@ struct DetailView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    /// 圆头像+名字+角色名横滑，点进人物页；没图首字+按名取色底
     private func castCell(name: String, role: String, avatar: String = "",
                           character: String = "") -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.18))
-                if avatar.isEmpty {
-                    Text(String(name.prefix(1)))
-                        .font(.system(size: 30, weight: .semibold)).foregroundColor(.white)
-                } else {
-                    RemoteImage(urlString: avatar, placeholderIcon: false)
-                        .frame(width: 88, height: 88)
-                        .clipped()
-                }
+        Button {
+            selectedPerson = CastPerson(name: name, role: role,
+                                        avatar: avatar, character: character)
+        } label: {
+            VStack(alignment: .center, spacing: 6) {
+                PersonAvatar(name: name, avatar: avatar, size: 72)
+                Text(name)
+                    .font(.system(size: 12, weight: .medium)).foregroundColor(.white)
+                    .lineLimit(1)
+                    .frame(width: 80)
+                Text(character.isEmpty ? role : character)
+                    .font(.system(size: 11)).foregroundColor(.white.opacity(0.6))
+                    .lineLimit(1)
+                    .frame(width: 80)
             }
-            .frame(width: 88, height: 88)
-            .clipShape(RoundedRectangle(cornerRadius: 14))
-            Text(name)
-                .font(.system(size: 12, weight: .medium)).foregroundColor(.white)
-                .lineLimit(1)
-                .frame(width: 88, alignment: .leading)
-            // 角色名优先（饰演谁），无数据回落导演/演员
-            Text(character.isEmpty ? role : character)
-                .font(.system(size: 11)).foregroundColor(.white.opacity(0.6))
-                .lineLimit(1)
-                .frame(width: 88, alignment: .leading)
+            .frame(width: 80)
+            .contentShape(Rectangle())
         }
-        .frame(width: 88)
+        .buttonStyle(.plain)
     }
 
     // MARK: - 播放
@@ -2519,5 +2806,89 @@ struct SkipSettingSheet: View {
             }
         }
         .presentationDetents([.medium])
+    }
+}
+
+
+/// 人物圆头像：有图用图，没图首字+按名稳定取色底（同名同色）
+struct PersonAvatar: View {
+    let name: String
+    var avatar: String = ""
+    var size: CGFloat = 72
+    static let palette: [Color] = [
+        Color(red: 0.85, green: 0.36, blue: 0.25), Color(red: 0.16, green: 0.55, blue: 0.85),
+        Color(red: 0.18, green: 0.68, blue: 0.45), Color(red: 0.55, green: 0.36, blue: 0.85),
+        Color(red: 0.90, green: 0.58, blue: 0.15), Color(red: 0.85, green: 0.30, blue: 0.55),
+        Color(red: 0.15, green: 0.65, blue: 0.70), Color(red: 0.45, green: 0.52, blue: 0.20),
+    ]
+    static func color(for name: String) -> Color {
+        var h = 0
+        for u in name.unicodeScalars { h = (h &* 31 &+ Int(u.value)) & 0x7fffffff }
+        return palette[h % palette.count]
+    }
+    var body: some View {
+        ZStack {
+            Circle().fill(Self.color(for: name))
+            if avatar.isEmpty {
+                Text(String(name.prefix(1)))
+                    .font(.system(size: size * 0.42, weight: .semibold))
+                    .foregroundColor(.white)
+            } else {
+                RemoteImage(urlString: avatar, placeholderIcon: false)
+                    .frame(width: size, height: size)
+                    .clipped()
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        .overlay(Circle().stroke(Color.white.opacity(0.25), lineWidth: 1))
+    }
+}
+
+/// 人物页：大圆头像+名字+角色，可搜其作品（全站搜索）
+struct PersonSheet: View {
+    let person: CastPerson
+    var workTitle: String = ""
+    @Environment(\.dismiss) private var dismiss
+    @State private var showWorks = false
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 14) {
+                PersonAvatar(name: person.name, avatar: person.avatar, size: 112)
+                    .padding(.top, 28)
+                Text(person.name)
+                    .font(.system(size: 22, weight: .bold))
+                Text(person.character.isEmpty ? person.role
+                     : "\(person.role) · 饰 \(person.character)")
+                    .font(.subheadline).foregroundColor(.gray)
+                if !workTitle.isEmpty {
+                    Text("出演《\(workTitle)》")
+                        .font(.footnote).foregroundColor(.gray)
+                }
+                Button {
+                    showWorks = true
+                } label: {
+                    Label("搜索 TA 的作品", systemImage: "magnifyingglass")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 22).padding(.vertical, 12)
+                        .background(Color.miraBlue, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 8)
+                Spacer()
+            }
+            .frame(maxWidth: .infinity)
+            .navigationTitle("人物").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+            .sheet(isPresented: $showWorks) {
+                SearchView(initialKeyword: person.name)
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
