@@ -976,6 +976,42 @@ struct MineView: View {
                             .padding(16)
                         }
                         .buttonStyle(.plain)
+                        Divider().padding(.leading, 16)
+                        NavigationLink {
+                            CacheManagerView()
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "internaldrive.fill")
+                                    .font(.title3).foregroundColor(.miraBlue)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("缓存管理")
+                                        .font(.body.weight(.medium)).foregroundColor(.black)
+                                    Text("源缓存 · 接口缓存 · 图片缓存 · 下载文件")
+                                        .font(.caption).foregroundColor(.gray)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundColor(.gray)
+                            }
+                            .padding(16)
+                        }
+                        .buttonStyle(.plain)
+                        Divider().padding(.leading, 16)
+                        HStack(spacing: 12) {
+                            Image(systemName: "eye.slash.fill")
+                                .font(.title3).foregroundColor(.gray)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("隐私模式")
+                                    .font(.body.weight(.medium)).foregroundColor(.black)
+                                Text("开启后不记播放历史与搜索历史")
+                                    .font(.caption).foregroundColor(.gray)
+                            }
+                            Spacer()
+                            Toggle("", isOn: $store.privacyMode)
+                                .labelsHidden()
+                        }
+                        .padding(16)
                     }
 
                     sectionTitle("关于")
@@ -1211,6 +1247,184 @@ struct SourceSettingsView: View {
     }
 }
 
+
+// MARK: - 缓存管理（5.4.0：分类大小 + 分类清理，MiraPlay 同款位置）
+
+/// 缓存分类：源缓存（猫爪脚本/真身，保留引擎日志）、接口缓存
+/// （首页/搜索/详情落盘 + 站点表）、图片缓存（内存，重启自动清）、
+/// 下载文件（详情页下载的直链文件）、其他缓存（Caches 目录其余）。
+enum CacheManager {
+    struct Entry: Identifiable {
+        let id: String
+        let title: String
+        let subtitle: String
+        var bytes: Int64?
+        let clear: () -> Void
+    }
+
+    private static var cachesDir: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+    }
+    private static var downloadsDir: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Downloads", isDirectory: true)
+    }
+
+    static func dirSize(_ url: URL, excluding: Set<String> = []) -> Int64 {
+        let fm = FileManager.default
+        // 单文件直接取大小（enumerator 对文件不产出子项）
+        if let v = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
+           v.isRegularFile == true {
+            return excluding.contains(url.lastPathComponent) ? 0 : Int64(v.fileSize ?? 0)
+        }
+        guard let en = fm.enumerator(at: url,
+                                     includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey])
+        else { return 0 }
+        var total: Int64 = 0
+        for case let f as URL in en {
+            if excluding.contains(f.lastPathComponent) { continue }
+            let v = try? f.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+            if v?.isRegularFile == true { total += Int64(v?.fileSize ?? 0) }
+        }
+        return total
+    }
+
+    private static func configCacheFiles() -> [URL] {
+        let fm = FileManager.default
+        let items = (try? fm.contentsOfDirectory(at: cachesDir,
+                                                 includingPropertiesForKeys: nil)) ?? []
+        return items.filter { $0.lastPathComponent.hasPrefix("config-cache-") }
+    }
+
+    static func entries() -> [Entry] {
+        let fm = FileManager.default
+        let respDir = cachesDir.appendingPathComponent("resp-cache")
+        let interfaceBytes = dirSize(respDir)
+            + configCacheFiles().reduce(Int64(0)) { $0 + dirSize($1) }
+        let otherBytes = max(dirSize(cachesDir) - dirSize(respDir)
+                             - configCacheFiles().reduce(Int64(0)) { $0 + dirSize($1) }, 0)
+        return [
+            Entry(id: "source", title: "源缓存",
+                  subtitle: "猫爪源脚本与数据，清理后下次加载重新下载",
+                  bytes: dirSize(CatNodeEngine.workDir, excluding: ["engine.log"])) {
+                CatNodeEngine.clearSourceCache()
+            },
+            Entry(id: "interface", title: "接口缓存",
+                  subtitle: "首页/搜索/详情与站点表，清理后重新拉取",
+                  bytes: interfaceBytes) {
+                API.clearResponseCache()
+                for f in configCacheFiles() { try? fm.removeItem(at: f) }
+            },
+            Entry(id: "image", title: "图片缓存",
+                  subtitle: "海报内存缓存，重启 App 也会自动清",
+                  bytes: nil) {
+                ImageCache.shared.removeAllObjects()
+                CastPhotos.clearCache()
+                HeroArtwork.clearCache()
+            },
+            Entry(id: "downloads", title: "下载文件",
+                  subtitle: "详情页下载的影片文件，清理后不可恢复",
+                  bytes: dirSize(downloadsDir)) {
+                try? fm.removeItem(at: downloadsDir)
+            },
+            Entry(id: "other", title: "其他缓存",
+                  subtitle: "系统与网络临时缓存",
+                  bytes: otherBytes) {
+                let keep = Set(["resp-cache"]
+                               + configCacheFiles().map { $0.lastPathComponent })
+                let items = (try? fm.contentsOfDirectory(
+                    at: cachesDir, includingPropertiesForKeys: nil)) ?? []
+                for item in items where !keep.contains(item.lastPathComponent) {
+                    try? fm.removeItem(at: item)
+                }
+                URLCache.shared.removeAllCachedResponses()
+            },
+        ]
+    }
+
+    static func format(_ bytes: Int64?) -> String {
+        guard let bytes else { return "内存" }
+        if bytes < 1024 { return "\(bytes) B" }
+        let units = ["KB", "MB", "GB"]
+        var v = Double(bytes) / 1024
+        var i = 0
+        while v >= 1024, i < units.count - 1 { v /= 1024; i += 1 }
+        return String(format: v >= 100 ? "%.0f %@" : "%.1f %@", v, units[i])
+    }
+}
+
+struct CacheManagerView: View {
+    @State private var entries: [CacheManager.Entry] = []
+    @State private var pendingClear: CacheManager.Entry?
+    @State private var clearedID: String?
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(entries) { entry in
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(entry.title).foregroundColor(.black)
+                            Text(entry.subtitle)
+                                .font(.caption).foregroundColor(.gray)
+                        }
+                        Spacer()
+                        Text(clearedID == entry.id ? "已清理"
+                             : CacheManager.format(entry.bytes))
+                            .font(.subheadline).foregroundColor(.gray)
+                            .monospacedDigit()
+                        Button("清理") { pendingClear = entry }
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(.miraBlue)
+                            .buttonStyle(.plain)
+                    }
+                    .padding(.vertical, 4)
+                }
+            } footer: {
+                Text("源缓存清理后，当前源下次加载会重新对比 MD5 并下载；接口缓存清理后首页/搜索重新拉取。收藏、历史与源地址不在缓存里，不受影响。")
+            }
+            Section {
+                Button(role: .destructive) {
+                    pendingClear = CacheManager.Entry(
+                        id: "all", title: "全部缓存", subtitle: "", bytes: nil) {
+                        for e in CacheManager.entries() { e.clear() }
+                    }
+                } label: {
+                    Text("清理全部缓存")
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(Color.miraBackground)
+        .navigationTitle("缓存管理")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { refresh() }
+        .confirmationDialog(pendingClear.map { "清理\($0.title)？" } ?? "",
+                            isPresented: Binding(
+                                get: { pendingClear != nil },
+                                set: { if !$0 { pendingClear = nil } }),
+                            titleVisibility: .visible) {
+            Button("清理", role: .destructive) {
+                if let entry = pendingClear {
+                    entry.clear()
+                    clearedID = entry.id == "all" ? nil : entry.id
+                    pendingClear = nil
+                    refresh()
+                }
+            }
+            Button("取消", role: .cancel) { pendingClear = nil }
+        }
+    }
+
+    private func refresh() {
+        // 目录遍历放后台，大缓存不卡界面
+        Task.detached(priority: .utility) {
+            let list = CacheManager.entries()
+            await MainActor.run { entries = list }
+        }
+    }
+}
 
 // MARK: - 引擎日志（猫爪 Node 引擎落盘日志，闪退后下次启动可看）
 struct EngineLogView: View {

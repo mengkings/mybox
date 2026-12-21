@@ -122,8 +122,9 @@ struct PlayingItem: Identifiable {
     }
 }
 
-/// 播放页：点播/直播统一走 KSPlayer FFmpeg 内核（解 MP2/特殊编码），
-/// 不再先系统内核失败再切换（黑屏干等）。自有控制层：点屏幕出/隐。
+/// 播放页：默认 KSPlayer FFmpeg 内核（解 MP2/特殊编码）；5.4.0 起
+/// MP4/MOV/HLS 杜比片源自动走系统内核原生杜比通道，失败同线路
+/// 自动回 KSPlayer。自有控制层：点屏幕出/隐。
 struct PlayerScreen: View {
     let item: PlayingItem
     var onClose: () -> Void
@@ -165,7 +166,12 @@ struct PlayerScreen: View {
     @State private var danmakuEpisode = ""
     @State private var lastSavedAt: Double = -10
     @State private var didSeekStart = false
-    @State private var kernel = "ks"
+    /// 手动选的内核（nil=自动：杜比片源走系统原生通道，其余 KSPlayer）
+    @State private var kernelOverride: String?
+    /// 系统内核失败后已回落 KSPlayer 的线路下标，不再重试系统内核
+    @State private var dolbyFallback: Set<Int> = []
+    /// 内核回落/切换后要恢复到的进度（ready 后 seek）
+    @State private var pendingSeek: Double = 0
     @State private var clockText = ""
     @State private var batteryText = ""
     @State private var speedText = "--"
@@ -198,6 +204,36 @@ struct PlayerScreen: View {
 
     private var base: [(label: String, url: String)] { episodeCandidates ?? item.candidates }
     private var all: [(label: String, url: String)] { base + extra }
+
+    /// 当前生效内核：手动选优先；自动时 MP4/MOV/HLS 杜比片源走
+    /// 系统内核（AVPlayer 原生杜比视界/全景声，5.4.0 第一步），
+    /// 其余（含 MKV 原画、直播）走 KSPlayer FFmpeg。
+    private var kernel: String {
+        if let kernelOverride { return kernelOverride }
+        guard PlayerSettings.nativeDolby, !item.isLive,
+              !dolbyFallback.contains(index),
+              let cand = all[safe: index],
+              Self.isDolbyNativeCandidate(label: cand.label, url: cand.url,
+                                          context: "\(item.title) \(item.vodName) \(episodeName)")
+        else { return "ks" }
+        return "system"
+    }
+
+    /// 杜比原生通道判定：容器必须是系统内核能播的 MP4/MOV/M4V/HLS，
+    /// 且线路名/文件名/集名带杜比标记。MKV 即使带杜比也不走
+    /// （系统内核播不了 MKV，转封装是第二步）。
+    static func isDolbyNativeCandidate(label: String, url: String,
+                                       context: String) -> Bool {
+        let path = url.split(separator: "?").first.map(String.init) ?? url
+        let ext = (path as NSString).pathExtension.lowercased()
+        guard ["mp4", "mov", "m4v", "m3u8"].contains(ext) else { return false }
+        let hay = "\(label) \(context) \(path.removingPercentEncoding ?? path)"
+            .lowercased()
+        let marks = ["dolby", "dovi", "dvhe", "dvh1", "杜比", "atmos",
+                     "全景声", "eac3", "e-ac-3", "ddp", ".dv.", " dv ",
+                     "dv5", "dv7", "dv8"]
+        return marks.contains { hay.contains($0) }
+    }
     private var title: String {
         episodeName.isEmpty ? item.title : "\(item.vodName) \(episodeName)"
     }
@@ -327,8 +363,9 @@ struct PlayerScreen: View {
             fallbackRotate = false
             setOrientation(.portrait)
         }
-        .task(id: index) {
-            // 加载超时判定：20 秒未就绪自动换线路，不黑屏干等
+        .task(id: "\(index)|\(kernel)") {
+            // 加载超时判定：20 秒未就绪自动换线路，不黑屏干等；
+            // 内核回落重建播放器时重新计时，不被上一轮超时误杀
             try? await Task.sleep(nanoseconds: 20_000_000_000)
             if !Task.isCancelled, !isReady {
                 handleError("加载超时（源站无响应或被拦截）")
@@ -501,15 +538,25 @@ struct PlayerScreen: View {
                     } label: { ctrlText("原画") }
                     Menu {
                         Button {
-                            kernel = "ks"; resetForSwitch(status: "切换到 KSPlayer 内核…")
+                            kernelOverride = nil
+                            resetForSwitch(status: kernel == "system"
+                                           ? "自动：原生杜比通道…" : "自动：KSPlayer 内核…",
+                                           preservePosition: true)
                         } label: {
-                            if kernel == "ks" { Label("KSPlayer 内核", systemImage: "checkmark") }
+                            if kernelOverride == nil {
+                                Label("自动（杜比原生）", systemImage: "checkmark")
+                            } else { Text("自动（杜比原生）") }
+                        }
+                        Button {
+                            kernelOverride = "ks"; resetForSwitch(status: "切换到 KSPlayer 内核…", preservePosition: true)
+                        } label: {
+                            if kernelOverride == "ks" { Label("KSPlayer 内核", systemImage: "checkmark") }
                             else { Text("KSPlayer 内核") }
                         }
                         Button {
-                            kernel = "system"; resetForSwitch(status: "切换到系统内核…")
+                            kernelOverride = "system"; resetForSwitch(status: "切换到系统内核…", preservePosition: true)
                         } label: {
-                            if kernel == "system" { Label("系统内核", systemImage: "checkmark") }
+                            if kernelOverride == "system" { Label("系统内核", systemImage: "checkmark") }
                             else { Text("系统内核") }
                         }
                         Divider()
@@ -610,7 +657,8 @@ struct PlayerScreen: View {
             List {
                 LabeledContent("片名", value: title)
                 LabeledContent("线路", value: all[safe: index]?.label ?? "-")
-                LabeledContent("内核", value: kernel == "ks" ? "KSPlayer" : "系统内核")
+                LabeledContent("内核", value: kernel == "ks" ? "KSPlayer"
+                               : (kernelOverride == nil ? "系统内核（原生杜比）" : "系统内核"))
                 LabeledContent("网速", value: speedText)
                 LabeledContent("时长", value: Self.fmt(total))
                 LabeledContent("地址", value: all[safe: index]?.url ?? "-")
@@ -798,7 +846,13 @@ struct PlayerScreen: View {
             isBuffering = true
         case .readyToPlay:
             isReady = true
-            if !didSeekStart, item.startPosition > 5 {
+            if pendingSeek > 5 {
+                // 内核回落/手动切内核后恢复原进度，不从头播
+                coordinator.seek(time: pendingSeek)
+                current = pendingSeek
+                pendingSeek = 0
+                didSeekStart = true
+            } else if !didSeekStart, item.startPosition > 5 {
                 didSeekStart = true
                 coordinator.seek(time: item.startPosition)
                 current = item.startPosition
@@ -902,7 +956,8 @@ struct PlayerScreen: View {
         coordinator.resetPlayer()
     }
 
-    private func resetForSwitch(status: String) {
+    private func resetForSwitch(status: String, preservePosition: Bool = false) {
+        if preservePosition, current > 5 { pendingSeek = current }
         isReady = false
         isBuffering = true
         isPlaying = false
@@ -915,6 +970,13 @@ struct PlayerScreen: View {
 
     private func handleError(_ err: String) {
         guard !switching else { return }
+        // 原生杜比通道失败：同线路自动回 KSPlayer，不换线路不丢进度
+        if kernel == "system", kernelOverride == nil {
+            dolbyFallback.insert(index)
+            resetForSwitch(status: "原生杜比通道播放失败，切回 KSPlayer 内核…",
+                           preservePosition: true)
+            return
+        }
         let cand = all[safe: index]
         if index + 1 < all.count {
             switching = true

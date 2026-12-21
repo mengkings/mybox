@@ -2,8 +2,8 @@ import SwiftUI
 import KSPlayer
 
 /// 播放器设置（MiraPlay 风格子页），全部持久化在 UserDefaults，
-/// PlayerScreen 启动时读快照生效。接不了的（AI字幕/翻译、原生杜比、
-/// 多声道）不放假开关。
+/// PlayerScreen 启动时读快照生效。接不了的（AI字幕/翻译、多声道）
+/// 不放假开关。原生杜比 5.4.0 起走系统内核通道（见 nativeDolby）。
 enum PlayerSettings {
     static func bool(_ key: String, _ def: Bool) -> Bool {
         UserDefaults.standard.object(forKey: key) as? Bool ?? def
@@ -16,6 +16,10 @@ enum PlayerSettings {
     }
 
     static var autoPiP: Bool { bool("ps_autoPiP", true) }
+    /// 原生杜比通道（5.4.0 第一步）：MP4/MOV/HLS 的杜比视界/全景声
+    /// 片源自动走系统内核（AVPlayer 原生处理），失败自动回 KSPlayer。
+    /// MKV 原画需实时转封装喂 AVPlayer，第二步再做，现仍走 KSPlayer。
+    static var nativeDolby: Bool { bool("ps_nativeDolby", true) }
     static var asyncDecode: Bool { bool("ps_asyncDecode", false) }
     static var precache: Bool { bool("ps_precache", false) }
     static var subtitleFontSize: Double { double("ps_subFontSize", 16) }
@@ -77,7 +81,7 @@ struct PlayerSettingsHomeView: View {
                 NavigationLink("播放界面") { PlayerUISettingsView() }
                 NavigationLink("播放控制") { PlayerControlSettingsView() }
             } footer: {
-                Text("点播与直播统一使用 KSPlayer FFmpeg 内核。")
+                Text("默认 KSPlayer FFmpeg 内核；杜比片源（MP4/MOV/HLS）自动走系统内核原生杜比，失败自动切回。")
             }
         }
         .listStyle(.insetGrouped)
@@ -92,6 +96,7 @@ struct PlayerSettingsHomeView: View {
 
 struct KSPlayerSettingsView: View {
     @AppStorage("ps_autoPiP") private var autoPiP = true
+    @AppStorage("ps_nativeDolby") private var nativeDolby = true
     @AppStorage("ps_asyncDecode") private var asyncDecode = false
     @AppStorage("ps_precache") private var precache = false
     @AppStorage("ps_subFontSize") private var subFontSize = 16.0
@@ -106,6 +111,7 @@ struct KSPlayerSettingsView: View {
     var body: some View {
         List {
             Section {
+                toggleRow("原生杜比通道", "MP4/MOV/HLS 杜比视界/全景声片源自动走系统内核，失败切回 KSPlayer；MKV 原画暂走 KSPlayer", $nativeDolby)
                 toggleRow("自动画中画", "播放中将 App 切至后台时自动开启画中画", $autoPiP)
                 toggleRow("异步解码", "仅音画不同步时可尝试开启", $asyncDecode)
                 toggleRow("视频预缓存", "加大缓冲时长，弱网更稳、起播稍慢", $precache)

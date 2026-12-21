@@ -29,6 +29,11 @@ final class Store: ObservableObject {
     @Published var favorites: [SavedItem] = []
     @Published var history: [SavedItem] = []
     @Published var sourceHistory: [SavedSource] = []
+    /// 隐私模式（5.4.0）：开启后不记播放历史与搜索历史，
+    /// 已有历史不自动删，收藏不受影响。
+    @Published var privacyMode: Bool = UserDefaults.standard.bool(forKey: "privacyMode") {
+        didSet { UserDefaults.standard.set(privacyMode, forKey: "privacyMode") }
+    }
 
     init() {
         favorites = Self.load("favorites")
@@ -129,6 +134,7 @@ final class Store: ObservableObject {
     }
 
     func addSearchHistory(_ keyword: String) {
+        guard !privacyMode else { return }
         let kw = keyword.trimmingCharacters(in: .whitespaces)
         guard !kw.isEmpty else { return }
         searchHistory.removeAll { $0 == kw }
@@ -242,6 +248,7 @@ final class Store: ObservableObject {
     }
 
     func addHistory(_ item: SavedItem) {
+        guard !privacyMode else { return }
         history.removeAll { $0.id == item.id }
         history.insert(item, at: 0)
         if history.count > 100 { history = Array(history.prefix(100)) }
@@ -250,6 +257,7 @@ final class Store: ObservableObject {
 
     func updateHistoryProgress(id: String, lineName: String, episodeName: String,
                                position: Double, duration: Double) {
+        guard !privacyMode else { return }
         guard let i = history.firstIndex(where: { $0.id == id }) else { return }
         history[i].lineName = lineName
         history[i].episodeName = episodeName
