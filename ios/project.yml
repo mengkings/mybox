@@ -8,8 +8,8 @@ settings:
   base:
     SWIFT_VERSION: "5.9"
     TARGETED_DEVICE_FAMILY: "1,2"
-    MARKETING_VERSION: "4.5.0"
-    CURRENT_PROJECT_VERSION: "450"
+    MARKETING_VERSION: "4.6.0"
+    CURRENT_PROJECT_VERSION: "460"
     IPHONEOS_DEPLOYMENT_TARGET: "17.0"
 packages:
   # FFmpeg 内核（KSMEPlayer）解 MP2 等 AVPlayer 不支持的音频；钉 2.3.4（tools 5.9，云端 macos-15 可编）
@@ -30,6 +30,12 @@ targets:
         product: KSPlayer
       - package: NodeMobilePkg
         product: NodeMobile
+    # 4.6.0 真原生液态玻璃：旧 SDK 编译（容器不闪退）+ 构建后 patch
+    # 主程序 sdk 版本戳 18.5->26.0 启用系统液态玻璃底栏（见脚本注释）。
+    # 若误用 macos-26 新 SDK 构建，脚本报错让 CI 失败，不产闪退包。
+    postBuildScripts:
+      - name: Patch SDK version for Liquid Glass
+        script: python3 "$SRCROOT/scripts/patch_sdk_version.py" "$TARGET_BUILD_DIR/$EXECUTABLE_PATH"
     info:
       path: MyBox/Info.plist
       properties:

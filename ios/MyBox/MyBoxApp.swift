@@ -35,7 +35,12 @@ struct MyBoxApp: App {
     }
 }
 
-/// 发现 / 追剧 / 设置三键系统底栏（4.4.0 真原生液态玻璃）；
+/// 发现 / 追剧 / 设置三键系统底栏（真原生液态玻璃放大镜）；
+/// 4.6.0 路线：旧 SDK 编译 + 构建后 patch 主程序 sdk 版本戳到 26.0
+/// 启用玻璃（scripts/patch_sdk_version.py）。新 SDK 全工程重编版
+/// （4.1/4.4/4.5）在 Zeus/zContainer 容器进首页闪退；MiraPlay 是
+/// App Store 原生安装所以新 SDK 不闪。旧 SDK 工具链是 4.2.0 验证过
+/// 不闪退的那套，patch 只改版本戳、代码链接库不动。
 /// 直播入口在首页顶部（tv 图标，sheet 打开）。搜索从首页顶部打开。
 /// 闪退排除（4.1.0 教训）：TabView 用最普通结构——启动即建、无条件切换、
 /// 不套 opacity/offset/scale 动画、不嵌 ZStack 切显隐；启动页只是上层
