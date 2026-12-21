@@ -107,7 +107,7 @@ struct LiveSource: Codable, Identifiable, Hashable {
     }
 }
 
-struct VodCategory: Decodable, Identifiable, Hashable {
+struct VodCategory: Codable, Identifiable, Hashable {
     var typeId: String
     var typeName: String
     var id: String { typeId }
@@ -118,9 +118,14 @@ struct VodCategory: Decodable, Identifiable, Hashable {
         else { typeId = (try? c.decode(String.self, forKey: .type_id)) ?? "" }
         typeName = (try? c.decode(String.self, forKey: .type_name)) ?? ""
     }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(typeId, forKey: .type_id)
+        try c.encode(typeName, forKey: .type_name)
+    }
 }
 
-struct Vod: Decodable, Identifiable, Hashable {
+struct Vod: Codable, Identifiable, Hashable {
     var vodId: String
     var vodName: String
     var vodPic: String
@@ -191,6 +196,23 @@ struct Vod: Decodable, Identifiable, Hashable {
         let douban = scoreText(.vod_douban_score)
         vodScore = douban.isEmpty ? scoreText(.vod_score) : douban
         vodBlurb = (try? c.decode(String.self, forKey: .vod_blurb)) ?? ""
+    }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(vodId, forKey: .vod_id)
+        try c.encode(vodName, forKey: .vod_name)
+        try c.encode(vodPic, forKey: .vod_pic)
+        try c.encode(vodRemarks, forKey: .vod_remarks)
+        try c.encode(vodYear, forKey: .vod_year)
+        try c.encode(vodArea, forKey: .vod_area)
+        try c.encode(typeName, forKey: .type_name)
+        try c.encode(vodContent, forKey: .vod_content)
+        try c.encode(vodActor, forKey: .vod_actor)
+        try c.encode(vodDirector, forKey: .vod_director)
+        try c.encode(vodPlayFrom, forKey: .vod_play_from)
+        try c.encode(vodPlayUrl, forKey: .vod_play_url)
+        try c.encode(vodScore, forKey: .vod_score)
+        try c.encode(vodBlurb, forKey: .vod_blurb)
     }
     /// 可显示的评分（0–10 之间才算有数据）；无评分返回 nil，界面不显示徽章、不编造
     var rating: Double? {
@@ -281,7 +303,7 @@ extension Vod {
     }
 }
 
-struct CMSResponse: Decodable {
+struct CMSResponse: Codable {
     init(list: [Vod] = [], categories: [VodCategory] = []) { self.list = list; self.class = categories }
     var list: [Vod] = []
     var `class`: [VodCategory] = []
@@ -290,6 +312,11 @@ struct CMSResponse: Decodable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         list = (try? c.decode([Vod].self, forKey: .list)) ?? []
         `class` = (try? c.decode([VodCategory].self, forKey: .class)) ?? []
+    }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(list, forKey: .list)
+        try c.encode(`class`, forKey: .class)
     }
 }
 

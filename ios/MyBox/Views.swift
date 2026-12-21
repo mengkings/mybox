@@ -1382,6 +1382,21 @@ struct DetailView: View {
                 if let vod {
                     store.addHistory(vod.saved(site: effectiveSite))
                     Task { await loadMeta(vod) }
+                    // 预解析首集/续播集播放地址：点播放直接出画面
+                    if !autoplay, effectiveSite.isSpider,
+                       let first = firstEpisode(vod) {
+                        var target = first
+                        if !resumeEpisode.isEmpty {
+                            for line in vod.lines {
+                                if let i = line.episodes.firstIndex(
+                                    where: { $0.name == resumeEpisode }) {
+                                    target = (line, line.episodes[i], i); break
+                                }
+                            }
+                        }
+                        API.preResolve(site: effectiveSite,
+                                       flag: target.line.name, id: target.ep.url)
+                    }
                     if autoplay {
                         await playFirst(vod)
                     }

@@ -439,8 +439,11 @@ struct HomeView: View {
                     .buttonStyle(.plain)
                     .onAppear {
                         // 提前 6 个触发下一页，滑到底之前数据已到
-                        if let idx = vods.firstIndex(where: { $0.id == vod.id }),
-                           idx >= vods.count - 6 { Task { await loadMore() } }
+                        if let idx = vods.firstIndex(where: { $0.id == vod.id }) {
+                            // 预取下一屏海报：滑到之前图已下好
+                            RemoteImage.prefetch(vods.dropFirst(idx + 1).prefix(12).map(\.vodPic))
+                            if idx >= vods.count - 6 { Task { await loadMore() } }
+                        }
                     }
                 }
             }
@@ -526,6 +529,7 @@ struct HomeView: View {
         if let resp = try? await API.home(site: site, typeId: selectedType, page: page),
            !resp.list.isEmpty {
             vods += resp.list
+            RemoteImage.prefetch(resp.list.map(\.vodPic))
         }
         loading = false
     }

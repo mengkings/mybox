@@ -223,20 +223,114 @@ struct API {
         return URLSession(configuration: cfg)
     }()
 
-    /// 结果缓存（首页/分类/搜索/详情）：切分类、返回首页、重复搜索直接命中
+    /// 结果缓存（首页/分类/搜索/详情）：内存 + 落盘两级。
+    /// 落盘后杀进程重开，二次搜索/详情直接命中秒出，不再全站重搜。
     private final class RespCache {
         static let shared = RespCache()
         private var store: [String: (Date, CMSResponse)] = [:]
         private let lock = NSLock()
+        private struct DiskEntry: Codable { var at: Date; var resp: CMSResponse }
+        private var dir: URL {
+            let d = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("resp-cache")
+            try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+            return d
+        }
+        private func fileURL(_ key: String) -> URL {
+            let h = key.unicodeScalars.reduce(5381) { ($0 &* 33) &+ Int($1.value) }
+            return dir.appendingPathComponent("\(abs(h % 1_000_000_007)).json")
+        }
         func get(_ key: String, ttl: TimeInterval) -> CMSResponse? {
-            lock.lock(); defer { lock.unlock() }
-            guard let (at, resp) = store[key], Date().timeIntervalSince(at) < ttl else { return nil }
-            return resp
+            lock.lock()
+            if let (at, resp) = store[key], Date().timeIntervalSince(at) < ttl {
+                lock.unlock(); return resp
+            }
+            lock.unlock()
+            guard let data = try? Data(contentsOf: fileURL(key)),
+                  let entry = try? JSONDecoder().decode(DiskEntry.self, from: data),
+                  Date().timeIntervalSince(entry.at) < ttl else { return nil }
+            lock.lock(); store[key] = (entry.at, entry.resp); lock.unlock()
+            return entry.resp
         }
         func set(_ key: String, _ resp: CMSResponse) {
             lock.lock(); store[key] = (Date(), resp)
             if store.count > 200 { store.removeAll() }
             lock.unlock()
+            let url = fileURL(key)
+            Task.detached(priority: .utility) {
+                if let data = try? JSONEncoder().encode(DiskEntry(at: Date(), resp: resp)) {
+                    try? data.write(to: url, options: .atomic)
+                }
+                Self.prune()
+            }
+        }
+        /// 落盘缓存封顶：超过 300 个文件删最旧的，防无限膨胀
+        private static func prune() {
+            let fm = FileManager.default
+            let d = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("resp-cache")
+            guard let files = try? fm.contentsOfDirectory(
+                at: d, includingPropertiesForKeys: [.contentModificationDateKey]),
+                  files.count > 300 else { return }
+            let sorted = files.sorted {
+                let a = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?
+                    .contentModificationDate ?? .distantPast
+                let b = (try? $1.resourceValues(forKeys: [.contentModificationDateKey]))?
+                    .contentModificationDate ?? .distantPast
+                return a < b
+            }
+            for f in sorted.prefix(files.count - 300) { try? fm.removeItem(at: f) }
+        }
+        func clearAll() {
+            lock.lock(); store.removeAll(); lock.unlock()
+            try? FileManager.default.removeItem(at: dir)
+        }
+    }
+
+    static func clearResponseCache() { RespCache.shared.clearAll() }
+
+    // MARK: - 引擎常驻预热 + 热门站预 init
+    /// 已预 init 的猫爪站：搜索时不用再补 init 重搜一轮。
+    private final class PrewarmState {
+        static let shared = PrewarmState()
+        var inited: Set<String> = []
+        var keepAlive: Task<Void, Never>?
+        let lock = NSLock()
+    }
+    static func resetPrewarm() {
+        let s = PrewarmState.shared
+        s.lock.lock(); s.inited.removeAll(); s.lock.unlock()
+    }
+    /// 配置加载完后台预热：当前站 + 前 24 个可搜猫爪站并发 init，
+    /// 并每 45 秒探活保活引擎（常驻不冷）。不阻塞界面，失败静默。
+    static func prewarm(sites: [Site]) {
+        let spiders = sites.filter { $0.isSpider && $0.canSearch }
+        guard !spiders.isEmpty else { return }
+        let s = PrewarmState.shared
+        if s.keepAlive == nil {
+            s.keepAlive = Task.detached(priority: .utility) {
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 45_000_000_000)
+                    _ = await CatNodeEngine.healthOK()
+                }
+            }
+        }
+        Task.detached(priority: .utility) {
+            let targets = Array(spiders.prefix(24))
+            await withTaskGroup(of: Void.self) { group in
+                var running = 0
+                for site in targets {
+                    s.lock.lock(); let done = s.inited.contains(site.key); s.lock.unlock()
+                    if done { continue }
+                    if running >= 8 { await group.next(); running -= 1 }
+                    running += 1
+                    group.addTask {
+                        if (try? await spiderCall(site: site, action: "init", body: [:])) != nil {
+                            s.lock.lock(); s.inited.insert(site.key); s.lock.unlock()
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -437,9 +531,30 @@ struct API {
         return resp
     }
 
+    /// 预解析缓存：详情页提前解析首集/续播集，点播放直接命中秒出。
+    private final class PlayCache {
+        static let shared = PlayCache()
+        var store: [String: (Date, String, [String: String])] = [:]
+        let lock = NSLock()
+    }
+    /// 后台预解析（详情页打开即调用），失败静默，点播时正常解析。
+    static func preResolve(site: Site, flag: String, id: String) {
+        Task.detached(priority: .userInitiated) {
+            _ = try? await spiderPlay(site: site, flag: flag, id: id)
+        }
+    }
+
     /// 猫爪播放解析：flag=线路名，id=集 token，返回真实地址与请求头
     static func spiderPlay(site: Site, flag: String, id: String) async throws
         -> (url: String, headers: [String: String]) {
+        let cacheKey = "\(site.key)|\(flag)|\(id)"
+        let pc = PlayCache.shared
+        pc.lock.lock()
+        if let (at, url, headers) = pc.store[cacheKey],
+           Date().timeIntervalSince(at) < 600 {
+            pc.lock.unlock(); return (url, headers)
+        }
+        pc.lock.unlock()
         let data = try await spiderCall(site: site, action: "play",
                                         body: ["flag": flag, "id": id])
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -450,12 +565,16 @@ struct API {
         if let h = obj["header"] as? [String: Any] {
             for (k, v) in h { headers[k] = "\(v)" }
         }
+        pc.lock.lock()
+        pc.store[cacheKey] = (Date(), url, headers)
+        if pc.store.count > 100 { pc.store.removeAll() }
+        pc.lock.unlock()
         return (url, headers)
     }
 
     static func home(site: Site, typeId: String?, page: Int) async throws -> CMSResponse {
         let cacheKey = "home|\(site.key)|\(typeId ?? "")|\(page)"
-        if page == 1, let hit = RespCache.shared.get(cacheKey, ttl: 120) { return hit }
+        if page == 1, let hit = RespCache.shared.get(cacheKey, ttl: 600) { return hit }
         let resp = try await homeUncached(site: site, typeId: typeId, page: page)
         if page == 1 { RespCache.shared.set(cacheKey, resp) }
         return resp
@@ -494,7 +613,7 @@ struct API {
 
     static func detail(site: Site, vodId: String) async throws -> Vod? {
         let cacheKey = "detail|\(site.key)|\(vodId)"
-        if let hit = RespCache.shared.get(cacheKey, ttl: 300) { return hit.list.first }
+        if let hit = RespCache.shared.get(cacheKey, ttl: 1800) { return hit.list.first }
         let vod = try await detailUncached(site: site, vodId: vodId)
         if let vod { RespCache.shared.set(cacheKey, CMSResponse(list: [vod])) }
         return vod
@@ -528,7 +647,7 @@ struct API {
 
     static func search(site: Site, keyword: String) async throws -> [Vod] {
         let cacheKey = "search|\(site.key)|\(keyword)"
-        if let hit = RespCache.shared.get(cacheKey, ttl: 180) { return hit.list }
+        if let hit = RespCache.shared.get(cacheKey, ttl: 1800) { return hit.list }
         let list = try await searchUncached(site: site, keyword: keyword)
         // 空结果不缓存：站没 init/引擎刚起时搜空，缓存 180 秒会一直空白
         if !list.isEmpty { RespCache.shared.set(cacheKey, CMSResponse(list: list)) }

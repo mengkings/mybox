@@ -551,7 +551,10 @@ struct SearchView: View {
                             fresh.append((site, vod, expanded))
                         }
                     }
-                    if !fresh.isEmpty { results = results + fresh }
+                    if !fresh.isEmpty {
+                        results = results + fresh
+                        RemoteImage.prefetch(fresh.map { $0.1.vodPic })
+                    }
                     addNext()
                 }
             }

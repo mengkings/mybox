@@ -81,13 +81,13 @@ struct RemoteImage: View {
 
     /// 批量预取（限 6 并发）：首页首屏海报后台先下
     static func prefetch(_ urls: [String]) {
-        let list = Array(Set(urls.filter { !$0.isEmpty })).prefix(36)
+        let list = Array(Set(urls.filter { !$0.isEmpty })).prefix(60)
         guard !list.isEmpty else { return }
         Task.detached(priority: .utility) {
             await withTaskGroup(of: Void.self) { group in
                 var running = 0
                 for u in list {
-                    if running >= 6 { await group.next(); running -= 1 }
+                    if running >= 8 { await group.next(); running -= 1 }
                     running += 1
                     group.addTask { _ = await fetchImage(u) }
                 }

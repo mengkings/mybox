@@ -73,6 +73,7 @@ final class Store: ObservableObject {
     func applySource(name: String, url: String) {
         addSource(name: name, url: url)
         configURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        API.resetPrewarm()
         config = nil
         siteKey = ""
         Task { await loadConfig() }
@@ -145,6 +146,8 @@ final class Store: ObservableObject {
     /// 全清，猫爪源同进程强制重跑，普通源重新拉配置。
     func clearSourceCacheAndReload() async {
         CatNodeEngine.clearSourceCache()
+        API.clearResponseCache()
+        API.resetPrewarm()
         config = nil
         configError = nil
         if CatNodeEngine.isCatSource(configURL) {
@@ -205,6 +208,8 @@ final class Store: ObservableObject {
                 if let good = supportedSites.first { siteKey = good.key }
             }
             if currentSite == nil, let first = supportedSites.first { siteKey = first.key }
+            // 引擎常驻预热 + 热门站预 init：搜索/详情不再冷启动等 init
+            API.prewarm(sites: searchSites)
         } catch {
             // 有缓存站点表时后台刷新失败不打断使用，只在无缓存时报错
             if config == nil { configError = error.localizedDescription }
