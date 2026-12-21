@@ -444,10 +444,20 @@ struct API {
             }
             data = try await fetchData("\(CatNodeEngine.baseURL)/config")
         }
-        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let video = obj["video"] as? [String: Any],
+        var obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        // /config 站点为空时回落 /full-config（CatPawOpen 完整配置）
+        if ((obj?["video"] as? [String: Any])?["sites"] as? [[String: Any]])?.isEmpty != false,
+           let full = try? await fetchData("\(CatNodeEngine.baseURL)/full-config"),
+           let fullObj = (try? JSONSerialization.jsonObject(with: full)) as? [String: Any] {
+            obj = fullObj
+        }
+        guard let obj, let video = obj["video"] as? [String: Any],
               let rawSites = video["sites"] as? [[String: Any]] else {
             throw APIError.badData
+        }
+        // 协议字段 danmuSearchUrl：弹幕搜索页地址，存下供弹幕设置/搜索用
+        if let d = video["danmuSearchUrl"] as? String, !d.isEmpty {
+            UserDefaults.standard.set(d, forKey: "dm_searchUrl")
         }
         let sites = rawSites.compactMap { s -> Site? in
             guard let api = s["api"] as? String, api.hasPrefix("/spider/") else { return nil }
@@ -462,7 +472,8 @@ struct API {
                 return 1
             }
             return Site(key: key, name: name, type: type, api: api,
-                        searchable: flag("searchable"), changeable: flag("changeable"))
+                        searchable: flag("searchable"), changeable: flag("changeable"),
+                        indexs: flag("indexs") == 1 ? 1 : ((s["indexs"] as? Int) ?? 0))
         }
         guard !sites.isEmpty else { throw APIError.badData }
         return TVBoxConfig(sites: sites, lives: [])
@@ -561,9 +572,22 @@ struct API {
         pc.lock.unlock()
         let data = try await spiderCall(site: site, action: "play",
                                         body: ["flag": flag, "id": id])
-        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let url = obj["url"] as? String, url.hasPrefix("http") else {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw APIError.badData
+        }
+        // CatPawOpen /play：url 可为字符串，或 ["原画",url,"超清",url] 画质数组；
+        // push:// 前缀为链接推送，剥掉后直播。extra.danmaku 为外挂弹幕地址。
+        var url = ""
+        if let s = obj["url"] as? String { url = s }
+        else if let arr = obj["url"] as? [Any] {
+            let strs = arr.compactMap { $0 as? String }
+            url = strs.first { $0.hasPrefix("http") || $0.hasPrefix("push://") } ?? ""
+        }
+        if url.hasPrefix("push://") { url = String(url.dropFirst(7)) }
+        guard url.hasPrefix("http") else { throw APIError.badData }
+        if let extra = obj["extra"] as? [String: Any],
+           let dm = extra["danmaku"] as? String, dm.hasPrefix("http") {
+            UserDefaults.standard.set(dm, forKey: "dm_lastExtraUrl")
         }
         var headers: [String: String] = [:]
         if let h = obj["header"] as? [String: Any] {
@@ -589,6 +613,7 @@ struct API {
             if let t = typeId, !t.isEmpty {
                 return try await spiderCMS(site: site, action: "category",
                                            body: ["id": t, "page": page, "filter": true,
+                                                  "filters": [String: String](),
                                                   "extend": [String: String]()])
             }
             // home 与 homeVod 并行发，不再等 home 空了才串行补
@@ -604,6 +629,7 @@ struct API {
                 for cat in resp.class.prefix(4) {
                     if let r = try? await spiderCMS(site: site, action: "category",
                         body: ["id": cat.typeId, "page": 1, "filter": true,
+                               "filters": [String: String](),
                                "extend": [String: String]()]),
                        !r.list.isEmpty {
                         resp.list = r.list

@@ -25,6 +25,8 @@ struct Site: Codable, Identifiable, Hashable {
     /// 缺失视为 1（显示/可搜）。
     var searchable: Int = 1
     var changeable: Int = 1
+    /// CatPawOpen 协议：indexs=1 代表点击 vod 后跳搜索（豆瓣荐片类站）
+    var indexs: Int = 0
     var id: String { key }
     /// 猫爪站：api 是本地 Node 引擎的 /spider/:key/:type 路径
     var isSpider: Bool { api.hasPrefix("/spider/") }
@@ -53,6 +55,7 @@ struct Site: Codable, Identifiable, Hashable {
     /// 荐片/推荐类站（豆瓣|首页、豆瓣荐片等）：只有推荐列表、没有可播详情，
     /// 点开按 MiraPlay 做法进搜索页按片名搜其他站，不直接进详情。
     var isRecommendationOnly: Bool {
+        if indexs == 1 { return true }
         let n = name.replacingOccurrences(of: " ", with: "")
         let k = key.lowercased()
         return n.contains("荐片") || n.contains("荐影")
@@ -71,11 +74,12 @@ struct Site: Codable, Identifiable, Hashable {
         }
         return s
     }
-    enum CodingKeys: String, CodingKey { case key, name, type, api, searchable, changeable }
+    enum CodingKeys: String, CodingKey { case key, name, type, api, searchable, changeable, indexs }
     init(key: String, name: String, type: Int, api: String,
-         searchable: Int = 1, changeable: Int = 1) {
+         searchable: Int = 1, changeable: Int = 1, indexs: Int = 0) {
         self.key = key; self.name = name; self.type = type; self.api = api
         self.searchable = searchable; self.changeable = changeable
+        self.indexs = indexs
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -91,6 +95,7 @@ struct Site: Codable, Identifiable, Hashable {
         }
         searchable = flag(.searchable)
         changeable = flag(.changeable)
+        indexs = (try? c.decode(Int.self, forKey: .indexs)) ?? 0
     }
 }
 

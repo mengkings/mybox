@@ -481,8 +481,36 @@ final class CatNodeEngine {
     // MyCatPaw/豆儿系源要求宿主注入（MiraPlay 同款）：不注入 start() 直接
     // 报 catServerFactory is not defined，引擎永远起不来（4.8.0 根因）。
     global.catServerFactory = (handler) => http.createServer(handler);
-    global.catDartServerPort = () => 0;
-    global.messageToDart = async () => null;
+    // CatPawOpen 宿主桥（MiraPlay 同款协议）：源经 messageToDart 调壳子
+    // Action：toast/danmuPush/openInternalWebview/openExternalWebview/
+    // saveProfile/queryProfile/urlPush/getPlayInfo。
+    // save/queryProfile 落盘 profile.json 真实现；其余进队列由壳子轮询
+    // /__mybox/actions 执行；getPlayInfo 回壳子最近上报的播放信息。
+    const profileFile = path.join(__dirname, 'profile.json');
+    global.__myboxActions = [];
+    global.__myboxPlayInfo = {};
+    global.catDartServerPort = () => 9989;
+    global.messageToDart = async (action, opt) => {
+      try {
+        if (typeof action === 'object' && action) { opt = action.opt; action = action.action; }
+        opt = opt || {};
+        if (action === 'saveProfile') {
+          let cur = {};
+          try { cur = JSON.parse(fs.readFileSync(profileFile, 'utf8')); } catch (e) {}
+          fs.writeFileSync(profileFile, JSON.stringify(Object.assign(cur, opt)));
+          return true;
+        }
+        if (action === 'queryProfile') {
+          try { return JSON.parse(fs.readFileSync(profileFile, 'utf8')); }
+          catch (e) { return {}; }
+        }
+        if (action === 'getPlayInfo') return global.__myboxPlayInfo || {};
+        global.__myboxActions.push({ action: String(action || ''), opt, at: Date.now() });
+        if (global.__myboxActions.length > 100) global.__myboxActions.shift();
+        console.log('[catvod] action ' + action + ' ' + JSON.stringify(opt).slice(0, 200));
+        return true;
+      } catch (e) { console.log('[catvod] messageToDart 失败 ' + e.message); return null; }
+    };
     const realExit = process.exit.bind(process);
     process.exit = function (code) {
       console.log('[catvod] process.exit 被拦截 code=' + code);
@@ -688,6 +716,24 @@ final class CatNodeEngine {
           }
         });
         return;
+      }
+      if (req.url === '/__mybox/actions') {
+        const acts = global.__myboxActions || [];
+        global.__myboxActions = [];
+        return sendJSON(res, 200, { ok: true, actions: acts });
+      }
+      if (req.url === '/__mybox/playinfo' && req.method === 'POST') {
+        let body = '';
+        req.on('data', (c) => { body += c; });
+        req.on('end', () => {
+          try { global.__myboxPlayInfo = JSON.parse(body || '{}'); } catch (e) {}
+          sendJSON(res, 200, { ok: true });
+        });
+        return;
+      }
+      if (req.url === '/check') {
+        // 协议探活：后端通回 {run:true}，与源自身 /check 语义一致
+        return sendJSON(res, 200, { run: !!backendPort });
       }
       if (req.url === '/health') {
         return backendPort

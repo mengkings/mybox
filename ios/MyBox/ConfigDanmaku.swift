@@ -57,7 +57,7 @@ struct ConfigCenterView: View {
     private func probe() async {
         probing = true
         url = nil
-        for port in [2333, 9988, 9989] {
+        for port in [9989, 2333, 9988] {
             guard let u = URL(string: "http://127.0.0.1:\(port)/website") else { continue }
             var req = URLRequest(url: u)
             req.timeoutInterval = 2.5
