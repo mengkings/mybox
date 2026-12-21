@@ -91,8 +91,13 @@ struct HomeView: View {
 
     private var content: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 18) {
+                // MiraPlay 式排版：顶部站点胶囊独立一行（不压状态栏），
+                // 下方圆角大封面卡，再分类胶囊与各分类横滑行。
+                topBar
+                    .padding(.top, topInset)
                 heroCarousel
+                    .padding(.horizontal, 16)
                 categoryCapsules
                 if let error {
                     Text(error).foregroundColor(.red).padding(.horizontal, 20)
@@ -101,8 +106,14 @@ struct HomeView: View {
                     ForEach(rows) { row in
                         posterRow(row)
                     }
+                    // 全部页照 MiraPlay 只排横滑栏目行；网格只在选了
+                    // 分类、或栏目行拉不到时兜底，不再留空白「更多推荐」。
+                    if rows.isEmpty && !vods.isEmpty {
+                        posterGrid
+                    }
+                } else {
+                    posterGrid
                 }
-                posterGrid
                 if loading {
                     ProgressView().frame(maxWidth: .infinity).padding()
                 }
@@ -138,7 +149,7 @@ struct HomeView: View {
                             .font(.subheadline).foregroundColor(.gray)
                     }
                 }
-                .frame(height: UIScreen.main.bounds.height * 0.42)
+                .frame(height: 220)
             } else {
                 TabView(selection: $heroIndex) {
                     ForEach(Array(heroVods.enumerated()), id: \.element.id) { i, vod in
@@ -146,7 +157,7 @@ struct HomeView: View {
                     }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
-                .frame(height: UIScreen.main.bounds.height * 0.58)
+                .frame(height: UIScreen.main.bounds.height * 0.46)
 
                 if heroVods.count > 1 {
                     HStack(spacing: 7) {
@@ -161,7 +172,8 @@ struct HomeView: View {
                 }
             }
         }
-        .overlay(alignment: .top) { topBar }
+        .clipShape(RoundedRectangle(cornerRadius: 24))
+        .shadow(color: .black.opacity(0.10), radius: 14, y: 4)
     }
 
     /// MiraPlay 顶部栏：左白胶囊「站点|首页」点按换站；
@@ -229,7 +241,6 @@ struct HomeView: View {
             .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
         }
         .padding(.horizontal, 16)
-        .padding(.top, topInset)
     }
 
     private func heroPage(_ vod: Vod) -> some View {
@@ -488,21 +499,27 @@ struct HomeView: View {
     /// 按分类名匹配分类 id 拉该分类第一页；无匹配分类或拉取为空时
     /// 用首页 vods 切片兜底（真实数据，不假造片名）。
     private func loadRows(site: Site, token: Int) async {
-        let defs: [(title: String, match: (String) -> Bool)] = [
-            ("热门电影", { $0.contains("电影") }),
-            ("热播剧集", { ($0.contains("电视剧") || $0.contains("剧集") || $0.contains("连续剧")) && !$0.contains("短剧") }),
-            ("热播综艺", { $0.contains("综艺") }),
-            // 电影筛选优先取另一个电影子类（动作片/喜剧片等），没有再切片兜底
-            ("电影筛选", { $0.contains("片") && !$0.contains("纪录") }),
-        ]
-        var usedIds = Set<String>()
-        var jobs: [(Int, String, String?)] = []  // (顺序, 行标题, 分类id)
-        for (index, def) in defs.enumerated() {
-            let cat = categories.first { def.match($0.typeName) && !usedIds.contains($0.typeId) }
-            if let cat { usedIds.insert(cat.typeId) }
-            jobs.append((index, def.title, cat?.typeId))
+        // MiraPlay 栏目行：直接按站点分类排（热播/片库/Top250/榜单…），
+        // 每类一行横滑；分类不足时用热门行名兜底切片，不假造数据。
+        var jobs: [(Int, String, String?)] = []
+        if categories.count >= 2 {
+            for (index, cat) in categories.prefix(6).enumerated() {
+                jobs.append((index, cat.typeName, cat.typeId))
+            }
+        } else {
+            let defs: [(title: String, match: (String) -> Bool)] = [
+                ("热门电影", { $0.contains("电影") }),
+                ("热播剧集", { ($0.contains("电视剧") || $0.contains("剧集") || $0.contains("连续剧")) && !$0.contains("短剧") }),
+                ("热播综艺", { $0.contains("综艺") }),
+                ("电影筛选", { $0.contains("片") && !$0.contains("纪录") }),
+            ]
+            var usedIds = Set<String>()
+            for (index, def) in defs.enumerated() {
+                let cat = categories.first { def.match($0.typeName) && !usedIds.contains($0.typeId) }
+                if let cat { usedIds.insert(cat.typeId) }
+                jobs.append((index, def.title, cat?.typeId))
+            }
         }
-        // 四行并发拉（旧版串行逐行等，总时长=四行之和）
         let fetched = await withTaskGroup(of: (Int, String, [Vod]).self) { group in
             for (index, title, typeId) in jobs {
                 group.addTask {
