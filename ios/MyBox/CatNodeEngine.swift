@@ -428,7 +428,8 @@ final class CatNodeEngine {
         req.cachePolicy = .reloadIgnoringLocalCacheData
         guard let (data, resp) = try? await URLSession.shared.data(for: req),
               (resp as? HTTPURLResponse)?.statusCode == 200 else { return false }
-        return String(data: data, encoding: .utf8)?.contains("ok") == true
+        let text = String(data: data, encoding: .utf8) ?? ""
+        return text.contains("ok") || text.contains("\"run\":true") || text.contains("\"run\": true")
     }
 
     /// 监督代理是否活着（/__mybox/status 只有代理有，直连源没有）
@@ -442,7 +443,7 @@ final class CatNodeEngine {
         if await probe(port: 9989, path: "/health") {
             setActivePort(9989); return true
         }
-        if await probe(port: 9988, path: "/health") {
+        if await probe(port: 9988, path: "/health") || await probe(port: 9988, path: "/check") {
             if currentPort != 9988 {
                 log("探活：代理 9989 不通、源直连 9988 通，切换 baseURL 到 9988")
             }
@@ -474,6 +475,12 @@ final class CatNodeEngine {
     process.env.HOST = '127.0.0.1';
     process.env.CATPAW_CACHE_DIR = __dirname;
     process.env.HOME = __dirname;
+    process.env.NODE_PATH = __dirname;
+    // MyCatPaw/豆儿系源要求宿主注入（MiraPlay 同款）：不注入 start() 直接
+    // 报 catServerFactory is not defined，引擎永远起不来（4.8.0 根因）。
+    global.catServerFactory = (handler) => http.createServer(handler);
+    global.catDartServerPort = () => 0;
+    global.messageToDart = async () => null;
     const realExit = process.exit.bind(process);
     process.exit = function (code) {
       console.log('[catvod] process.exit 被拦截 code=' + code);
@@ -514,16 +521,20 @@ final class CatNodeEngine {
       }
     }
     function health(port) {
-      return new Promise((resolve) => {
-        const r = http.get({ host: '127.0.0.1', port, path: '/health', timeout: 250 },
+      // CatPaw 协议探活是 /check {"run":true}，部分源只有 /health ok；
+      // 豆儿源无 /health（404），只探 /health 会误判引擎没起来。
+      const probePath = (path) => new Promise((resolve) => {
+        const r = http.get({ host: '127.0.0.1', port, path, timeout: 250 },
           (resp) => {
             let d = '';
             resp.on('data', (c) => { d += c; });
-            resp.on('end', () => resolve(resp.statusCode === 200 && d.includes('ok')));
+            resp.on('end', () => resolve(resp.statusCode === 200 &&
+              (d.includes('ok') || /"run"\s*:\s*true/.test(d))));
           });
         r.on('error', () => resolve(false));
         r.on('timeout', () => { r.destroy(); resolve(false); });
       });
+      return probePath('/check').then((ok) => ok || probePath('/health'));
     }
     async function waitHealth(port, exclude, ms) {
       const t0 = Date.now();
@@ -533,8 +544,10 @@ final class CatNodeEngine {
         } else {
           // 并行扫后端端口（旧版逐个串行、每口等超时，最坏几十秒）
           const ports = [];
+          // 豆儿/MyCatPaw 系固定从 2333 起监听（忽略传入 port），一并扫
+          for (let p = 2333; p <= 2343; p++) if (p !== exclude) ports.push(p);
           for (let p = SOURCE_PORT; p <= SOURCE_PORT + 40; p++) {
-            if (p !== exclude) ports.push(p);
+            if (p !== exclude && p !== PROXY_PORT) ports.push(p);
           }
           const hit = await Promise.any(ports.map(async (p) => {
             if (await health(p)) return p;
@@ -559,7 +572,7 @@ final class CatNodeEngine {
       }
       return 0;
     }
-    async function loadSource(file, wantedPort) {
+    async function loadSource(file, wantedPort, excludePort) {
       log('loadSource ' + file);
       clearCache();
       // 先不让引导壳自启（argv 指回 bootstrap），由我们显式调 start()
@@ -580,10 +593,10 @@ final class CatNodeEngine {
         ]);
         const p = extractPort(ret) || wantedPort;
         log('start 返回 port=' + p);
-        const ok = await waitHealth(p, 0, 45000);
+        const ok = await waitHealth(0, excludePort || 0, 45000);
         if (ok) return { file, mod: m, port: ok };
       }
-      const port = await waitHealth(wantedPort, 0, 45000);
+      const port = await waitHealth(0, excludePort || 0, 45000);
       if (!port) throw new Error('源服务未就绪（health 不通）');
       return { file, mod: m, port };
     }
@@ -607,7 +620,7 @@ final class CatNodeEngine {
       const wanted = prev ? nextBackend++ : SOURCE_PORT;
       let next;
       try {
-        next = await loadSource(file, wanted); // 先起新源，失败 prev 仍在跑
+        next = await loadSource(file, wanted, prev && prev.port); // 先起新源，失败 prev 仍在跑
       } catch (e1) {
         if (!prev || !fs.existsSync(path.join(__dirname, file))) throw e1;
         // 直连/写死端口源：新源起不来多半是旧源占着 9988。
@@ -674,6 +687,11 @@ final class CatNodeEngine {
         });
         return;
       }
+      if (req.url === '/health') {
+        return backendPort
+          ? sendJSON(res, 200, { ok: true, backendPort })
+          : sendJSON(res, 502, { error: '引擎启动中' });
+      }
       if (!backendPort) return sendJSON(res, 502, { error: '引擎启动中' });
       const port = backendPort;
       const headers = Object.assign({}, req.headers, { host: '127.0.0.1:' + port });
@@ -730,7 +748,7 @@ final class CatNodeEngine {
           Promise.resolve(m.start({ port: SOURCE_PORT })).catch((err) =>
             log('直连 start settled: ' + (err && err.message)));
         }
-        const port = await waitHealth(SOURCE_PORT, 0, 60000);
+        const port = await waitHealth(0, 0, 60000);
         if (port) {
           backendPort = port;
           current = { file: initFile, mod: m, port };
