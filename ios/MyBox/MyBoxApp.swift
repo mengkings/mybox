@@ -64,13 +64,14 @@ struct RootView: View {
                 .tabItem { Label("设置", systemImage: "gearshape") }
                 .tag(2)
         }
+        // 4.5.0：启动页消失不做任何动画。4.4.0 的 .animation(value: showSplash)
+        // 挂在 TabView 上，进首页那一刻会动画液态玻璃底栏的 UIKit 容器，
+        // 在侧载容器里进首页即闪退；启动页改为直接移除，TabView 本体零动画。
         .overlay {
             if showSplash {
                 SplashView(onResetSource: { showResetSource = true })
-                    .transition(.opacity)
             }
         }
-        .animation(.easeOut(duration: 0.4), value: showSplash)
         .task {
             try? await Task.sleep(nanoseconds: 1_600_000_000)
             launchSplashDone = true

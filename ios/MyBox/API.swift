@@ -316,13 +316,17 @@ struct API {
             }
         }
         Task.detached(priority: .utility) {
+            // 4.5.0：预热延后 6 秒、并发 8→4。进首页瞬间 24 站并发 init
+            // 会把 Node 引擎内存/CPU 打满，与液态玻璃底栏首帧渲染叠加是
+            // 进首页闪退的另一嫌疑；延后后首页先站稳，搜索前仍已预热。
+            try? await Task.sleep(nanoseconds: 6_000_000_000)
             let targets = Array(spiders.prefix(24))
             await withTaskGroup(of: Void.self) { group in
                 var running = 0
                 for site in targets {
                     s.lock.lock(); let done = s.inited.contains(site.key); s.lock.unlock()
                     if done { continue }
-                    if running >= 8 { await group.next(); running -= 1 }
+                    if running >= 4 { await group.next(); running -= 1 }
                     running += 1
                     group.addTask {
                         if (try? await spiderCall(site: site, action: "init", body: [:])) != nil {
