@@ -23,6 +23,7 @@ struct HomeView: View {
     @State private var loadToken = 0
     /// 已加载数据的站点 key；站点变化（换站/换源后配置加载完）自动重载
     @State private var loadedSiteKey: String? = nil
+    @State private var topInset: CGFloat = 62
 
     private struct HomeRow: Identifiable {
         let title: String
@@ -51,6 +52,9 @@ struct HomeView: View {
                 }
             }
             .background(Color.miraBackground)
+            .background(GeometryReader { geo in
+                Color.clear.onAppear { topInset = max(62, geo.safeAreaInsets.top + 10) }
+            })
             .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $showSitePicker) {
                 SitePickerView { site in
@@ -225,7 +229,7 @@ struct HomeView: View {
             .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
         }
         .padding(.horizontal, 16)
-        .padding(.top, 54)
+        .padding(.top, topInset)
     }
 
     private func heroPage(_ vod: Vod) -> some View {

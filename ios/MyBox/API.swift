@@ -580,7 +580,7 @@ struct API {
         let cacheKey = "home|\(site.key)|\(typeId ?? "")|\(page)"
         if page == 1, let hit = RespCache.shared.get(cacheKey, ttl: 600) { return hit }
         let resp = try await homeUncached(site: site, typeId: typeId, page: page)
-        if page == 1 { RespCache.shared.set(cacheKey, resp) }
+        if page == 1, !resp.list.isEmpty { RespCache.shared.set(cacheKey, resp) }
         return resp
     }
 
@@ -597,6 +597,19 @@ struct API {
             var resp = try await homeTask
             if resp.list.isEmpty, let vod = await vodTask.value {
                 resp.list = vod.list
+            }
+            // 豆儿等源豆瓣|首页站 home/homeVod 只有分类无列表，
+            // 用前几个分类的 category 数据填 Hero/网格（分类行同源已验证有数据）
+            if resp.list.isEmpty {
+                for cat in resp.class.prefix(4) {
+                    if let r = try? await spiderCMS(site: site, action: "category",
+                        body: ["id": cat.typeId, "page": 1, "filter": true,
+                               "extend": [String: String]()]),
+                       !r.list.isEmpty {
+                        resp.list = r.list
+                        break
+                    }
+                }
             }
             return resp
         }
