@@ -155,9 +155,10 @@ struct HomeView: View {
                 showSitePicker = true
             } label: {
                 HStack(spacing: 7) {
-                    Image(systemName: "rectangle.stack.fill")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundColor(.miraBlue)
+                    VStack(spacing: 2.5) {
+                        Capsule().stroke(Color.miraBlue, lineWidth: 2.2).frame(width: 20, height: 8)
+                        Capsule().stroke(Color.miraBlue, lineWidth: 2.2).frame(width: 20, height: 8)
+                    }
                     Text(siteDisplayName)
                         .font(.system(size: 17, weight: .medium))
                         .lineLimit(1)
@@ -177,7 +178,7 @@ struct HomeView: View {
                     showPush = true
                 } label: {
                     Image(systemName: "paperplane")
-                        .font(.system(size: 20, weight: .regular))
+                        .font(.system(size: 22, weight: .regular))
                         .foregroundColor(.black)
                         .frame(width: 52, height: 48)
                 }
@@ -187,7 +188,7 @@ struct HomeView: View {
                     showSearch = true
                 } label: {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 20, weight: .regular))
+                        .font(.system(size: 22, weight: .regular))
                         .foregroundColor(.black)
                         .frame(width: 52, height: 48)
                 }
@@ -228,7 +229,7 @@ struct HomeView: View {
     /// 横滑海报 3 张整 + 露第 4 张边，橙评分徽章右上、片名居中；
     /// 榜单/片单类栏目海报带错位叠层（截图同款）。
     private func posterRow(_ row: HomeRow) -> some View {
-        let cardW = (UIScreen.main.bounds.width - 16) / 3.35
+        let cardW = UIScreen.main.bounds.width / 4.4
         let stacked = row.title.contains("榜单") || row.title.contains("片单")
         return VStack(alignment: .leading, spacing: 12) {
             Button {
@@ -239,7 +240,7 @@ struct HomeView: View {
             } label: {
                 HStack {
                     Text(row.title)
-                        .font(.system(size: 22, weight: .bold))
+                        .font(.system(size: 21, weight: .bold))
                         .foregroundColor(.black)
                     Spacer()
                     Image(systemName: "chevron.right")
@@ -252,7 +253,7 @@ struct HomeView: View {
             .buttonStyle(.plain)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 12) {
+                HStack(alignment: .top, spacing: 11) {
                     ForEach(row.vods) { vod in
                         NavigationLink {
                             if store.currentSite != nil {
@@ -343,7 +344,7 @@ struct HomeView: View {
             RemoteImage.prefetch(resp.list.prefix(18).map(\.vodPic))
             if !resp.class.isEmpty { categories = resp.class }
             if selectedType == nil {
-                await loadRows(site: site, token: token)
+                await loadRows(site: site, token: token, cats: resp.class.isEmpty ? categories : resp.class)
             }
         } catch {
             if token == loadToken, !store.loadingConfig {
@@ -356,27 +357,12 @@ struct HomeView: View {
     /// 热门电影/热播剧集/热播综艺/电影筛选四行：
     /// 按分类名匹配分类 id 拉该分类第一页；无匹配分类或拉取为空时
     /// 用首页 vods 切片兜底（真实数据，不假造片名）。
-    private func loadRows(site: Site, token: Int) async {
+    private func loadRows(site: Site, token: Int, cats: [VodCategory]) async {
         // MiraPlay 栏目行：直接按站点分类排（热播/片库/Top250/榜单…），
         // 每类一行横滑；分类不足时用热门行名兜底切片，不假造数据。
         var jobs: [(Int, String, String?)] = []
-        if categories.count >= 2 {
-            for (index, cat) in categories.prefix(10).enumerated() {
-                jobs.append((index, cat.typeName, cat.typeId))
-            }
-        } else {
-            let defs: [(title: String, match: (String) -> Bool)] = [
-                ("热门电影", { $0.contains("电影") }),
-                ("热播剧集", { ($0.contains("电视剧") || $0.contains("剧集") || $0.contains("连续剧")) && !$0.contains("短剧") }),
-                ("热播综艺", { $0.contains("综艺") }),
-                ("电影筛选", { $0.contains("片") && !$0.contains("纪录") }),
-            ]
-            var usedIds = Set<String>()
-            for (index, def) in defs.enumerated() {
-                let cat = categories.first { def.match($0.typeName) && !usedIds.contains($0.typeId) }
-                if let cat { usedIds.insert(cat.typeId) }
-                jobs.append((index, def.title, cat?.typeId))
-            }
+        for (index, cat) in cats.filter({ !$0.typeName.isEmpty }).prefix(10).enumerated() {
+            jobs.append((index, cat.typeName, cat.typeId))
         }
         let fetched = await withTaskGroup(of: (Int, String, String?, [Vod]).self) { group in
             for (index, title, typeId) in jobs {

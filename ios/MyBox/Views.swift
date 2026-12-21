@@ -53,7 +53,7 @@ struct PosterCard: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: 10))
             Text(vod.vodName)
-                .font(.subheadline.weight(.medium))
+                .font(.system(size: 14.5))
                 .foregroundColor(.black)
                 .multilineTextAlignment(.center)
                 .lineLimit(1)
@@ -77,7 +77,7 @@ struct RatingBadge: View {
     let text: String
     var body: some View {
         Text("评分:\(text)")
-            .font(.caption2.weight(.bold))
+            .font(.system(size: 11, weight: .bold))
             .foregroundColor(.white)
             .padding(.horizontal, 6).padding(.vertical, 3)
             .background(Color.miraOrange, in: RoundedRectangle(cornerRadius: 5))
@@ -1860,7 +1860,7 @@ struct DetailView: View {
                         HStack(spacing: 5) {
                             Text(line.name).lineLimit(1)
                             Image(systemName: "chevron.down")
-                                .font(.caption2.weight(.bold))
+                                .font(.system(size: 11, weight: .bold))
                         }
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundColor(.white)
@@ -1979,7 +1979,7 @@ struct DetailView: View {
                                             .clipped()
                                         if item.rating > 0 {
                                             Text(String(format: "%.1f", item.rating))
-                                                .font(.caption2.weight(.bold))
+                                                .font(.system(size: 11, weight: .bold))
                                                 .foregroundColor(.white)
                                                 .padding(.horizontal, 6).padding(.vertical, 3)
                                                 .background(Color.red,

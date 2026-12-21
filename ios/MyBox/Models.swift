@@ -116,12 +116,15 @@ struct VodCategory: Codable, Identifiable, Hashable {
     var typeId: String
     var typeName: String
     var id: String { typeId }
-    enum CodingKeys: String, CodingKey { case type_id, type_name }
+    enum CodingKeys: String, CodingKey { case type_id, type_name, id, name, title }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        if let v = try? c.decode(Int.self, forKey: .type_id) { typeId = String(v) }
-        else { typeId = (try? c.decode(String.self, forKey: .type_id)) ?? "" }
-        typeName = (try? c.decode(String.self, forKey: .type_name)) ?? ""
+        func str(_ k: CodingKeys) -> String {
+            if let v = try? c.decode(Int.self, forKey: k) { return String(v) }
+            return (try? c.decode(String.self, forKey: k)) ?? ""
+        }
+        typeId = [str(.type_id), str(.id)].first { !$0.isEmpty } ?? ""
+        typeName = [str(.type_name), str(.name), str(.title)].first { !$0.isEmpty } ?? ""
     }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -151,7 +154,7 @@ struct Vod: Codable, Identifiable, Hashable {
     enum CodingKeys: String, CodingKey {
         case vod_id, vod_name, vod_pic, vod_remarks, vod_year, vod_area
         case type_name, vod_content, vod_actor, vod_director, vod_play_from, vod_play_url
-        case vod_score, vod_douban_score, vod_blurb
+        case vod_score, vod_douban_score, vod_blurb, rating, score, douban_score, vod_rating
         case vod_actors, actor, actors, vod_directors, director, directors
         case pic, img, cover, poster, vod_poster, id, name, title
     }
@@ -199,7 +202,7 @@ struct Vod: Codable, Identifiable, Hashable {
             return (try? c.decode(String.self, forKey: key)) ?? ""
         }
         let douban = scoreText(.vod_douban_score)
-        vodScore = douban.isEmpty ? scoreText(.vod_score) : douban
+        vodScore = [douban, scoreText(.vod_score), scoreText(.rating), scoreText(.score), scoreText(.douban_score), scoreText(.vod_rating)].first { !$0.isEmpty } ?? ""
         vodBlurb = (try? c.decode(String.self, forKey: .vod_blurb)) ?? ""
     }
     func encode(to encoder: Encoder) throws {
@@ -227,7 +230,7 @@ struct Vod: Codable, Identifiable, Hashable {
     }
     var ratingText: String? {
         guard let r = rating else { return nil }
-        return String(format: "%.1f", r)
+        return r == r.rounded() ? String(Int(r)) : String(format: "%.1f", r)
     }
     /// 首页 Hero 两行简介：优先 vod_blurb，其次 vod_content，去标签、解码 HTML 实体、压空白
     var synopsis: String {

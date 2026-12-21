@@ -66,7 +66,7 @@ struct RootView: View {
                 .tabItem { Label("追剧", systemImage: "heart.fill") }
                 .tag(1)
             MineView()
-                .tabItem { Label("设置", systemImage: "gearshape") }
+                .tabItem { Label("设置", systemImage: "gear") }
                 .tag(2)
         }
         // 5.2.0 底栏下滑收缩成单图标（MiraPlay 截图同款）：系统原生
