@@ -70,13 +70,13 @@ object PermissionHelper {
     fun requestStorage(activity: Activity, callback: OnPermissionCallback) {
         hostAskAt = SystemClock.elapsedRealtime()
         if (storagePermissionUnsupported(activity)) {
-            callback.onResult(emptyList(), true)
+            callback.onGranted(emptyList(), true)
             return
         }
         try {
             XXPermissions.with(activity).permissions(storagePermissions()).request(callback)
         } catch (e: Throwable) {
-            callback.onResult(emptyList(), true)
+            callback.onGranted(emptyList(), true)
         }
     }
 
