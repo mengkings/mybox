@@ -24,31 +24,39 @@ object PermissionHelper {
     fun hostAskedStorageRecently(): Boolean =
         hostAskAt != 0L && SystemClock.elapsedRealtime() - hostAskAt <= HOST_ASK_WINDOW_MS
 
+    // targetSdk >= 33 时 READ_EXTERNAL_STORAGE 已失效，不能再申请：
+    // >= 33 走 READ_MEDIA_*（MANAGE_EXTERNAL_STORAGE 已授也算通过），
+    // 30..32 走 MANAGE_EXTERNAL_STORAGE，< 30 走旧的读写权限。
+    private fun mediaPermissions(): Array<IPermission> = arrayOf(
+        PermissionLists.getReadMediaImagesPermission(),
+        PermissionLists.getReadMediaVideoPermission(),
+        PermissionLists.getReadMediaAudioPermission()
+    )
+
+    private fun storagePermissions(): Array<IPermission> = when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> mediaPermissions()
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ->
+            arrayOf(PermissionLists.getManageExternalStoragePermission())
+        else -> arrayOf(
+            PermissionLists.getReadExternalStoragePermission(),
+            PermissionLists.getWriteExternalStoragePermission()
+        )
+    }
+
     @JvmStatic
     fun isStorageGranted(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            return XXPermissions.isGrantedPermission(context, PermissionLists.getManageExternalStoragePermission())
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            XXPermissions.isGrantedPermission(context, PermissionLists.getManageExternalStoragePermission())
+        ) {
+            return true
         }
-        return XXPermissions.isGrantedPermissions(
-            context,
-            arrayOf<IPermission>(
-                PermissionLists.getReadExternalStoragePermission(),
-                PermissionLists.getWriteExternalStoragePermission()
-            )
-        )
+        return XXPermissions.isGrantedPermissions(context, storagePermissions())
     }
 
     @JvmStatic
     fun requestStorage(activity: Activity, callback: OnPermissionCallback) {
         hostAskAt = SystemClock.elapsedRealtime()
-        val permissions: Array<IPermission> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
-            arrayOf(PermissionLists.getManageExternalStoragePermission())
-        else
-            arrayOf(
-                PermissionLists.getReadExternalStoragePermission(),
-                PermissionLists.getWriteExternalStoragePermission()
-            )
-        XXPermissions.with(activity).permissions(permissions).request(callback)
+        XXPermissions.with(activity).permissions(storagePermissions()).request(callback)
     }
 
     @JvmStatic
