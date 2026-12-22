@@ -1,0 +1,45 @@
+# Codemagic 备用编译（GitHub macOS 排队时的替代，手动触发）
+# 与 .github/workflows/build-mybox-ios.yml 同步骤、同工具链代际：
+# Xcode 16.4（sdk 18.5）旧 SDK 编译 + project.yml 的 postBuildScript
+# patch 主程序 sdk 版本戳 18.5->26.0 启用真原生液态玻璃。
+# 严禁改 xcode: latest/26.x：新 SDK 全工程重编在 Zeus/zContainer
+# 容器里进首页闪退（4.1.0/4.4.0/4.5.0 实测），patch 脚本护栏会让
+# 构建直接失败。无 triggering 段 = 只手动触发，不与 GitHub 双跑、
+# 不白耗每月 250 分钟免费额度。手动启动时分支选 mybox-ios。
+workflows:
+  mybox-ios-unsigned:
+    name: Build mybox iOS IPA (unsigned)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: "16.4"
+    scripts:
+      - name: Generate icon
+        script: python3 ios/scripts/generate_icon.py
+      - name: Install XcodeGen
+        script: brew install xcodegen
+      - name: Generate project
+        script: |
+          cd ios
+          xcodegen generate
+      - name: Build unsigned
+        script: |
+          cd ios
+          xcodebuild -project MyBox.xcodeproj -scheme MyBox \
+            -configuration Release -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            build
+      - name: Package IPA
+        script: |
+          cd ios
+          APP=$(find build -name "MyBox.app" -path "*Release-iphoneos*" | head -1)
+          echo "APP=$APP"
+          test -n "$APP"
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry mybox-1.0.0-ios-unsigned.ipa Payload
+          shasum -a 256 mybox-1.0.0-ios-unsigned.ipa
+          ls -lh mybox-1.0.0-ios-unsigned.ipa
+    artifacts:
+      - ios/mybox-1.0.0-ios-unsigned.ipa
