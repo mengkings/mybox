@@ -175,7 +175,8 @@ struct Vod: Codable, Identifiable, Hashable {
                   (try? c.decode(String.self, forKey: .poster)),
                   (try? c.decode(String.self, forKey: .vod_poster))]
             .compactMap { $0 }.first { !$0.isEmpty } ?? ""
-        vodRemarks = (try? c.decode(String.self, forKey: .vod_remarks)) ?? ""
+        let rawRemarks = (try? c.decode(String.self, forKey: .vod_remarks)) ?? ""
+        vodRemarks = rawRemarks
         if let v = try? c.decode(Int.self, forKey: .vod_year) { vodYear = String(v) }
         else { vodYear = (try? c.decode(String.self, forKey: .vod_year)) ?? "" }
         vodArea = (try? c.decode(String.self, forKey: .vod_area)) ?? ""
@@ -196,13 +197,33 @@ struct Vod: Codable, Identifiable, Hashable {
         vodDirector = nameList([.vod_director, .vod_directors, .director, .directors])
         vodPlayFrom = (try? c.decode(String.self, forKey: .vod_play_from)) ?? ""
         vodPlayUrl = (try? c.decode(String.self, forKey: .vod_play_url)) ?? ""
-        // 评分字段各站类型不一：字符串 "8.5" / 数字 8.5 / 整数 8 都接
+        // 评分字段各站类型不一：字符串 "8.5" / 数字 8.5 / 整数 8 都接，
+        // 也有站把评分塞进 vod_remarks（「评分：8.5」「评分8.5」），专用字段
+        // 无有效值时从备注兜底解析。只认 0–10 的有效分：豆瓣分常回 0.0
+        // 占位，不能挡住后面的 vod_score。
         func scoreText(_ key: CodingKeys) -> String {
             if let v = try? c.decode(Double.self, forKey: key) { return String(v) }
             return (try? c.decode(String.self, forKey: key)) ?? ""
         }
-        let douban = scoreText(.vod_douban_score)
-        vodScore = [douban, scoreText(.vod_score), scoreText(.rating), scoreText(.score), scoreText(.douban_score), scoreText(.vod_rating)].first { !$0.isEmpty } ?? ""
+        func validScore(_ raw: String) -> String? {
+            // 字段值可能是纯数字，也可能是「评分：8.5」整串，统一抽数字
+            let text = raw.trimmingCharacters(in: .whitespaces)
+            let num = Double(text) ?? Vod.ratingInRemarks(text)?.value
+            guard let v = num, v > 0, v <= 10 else { return nil }
+            return String(v)
+        }
+        let fieldScore = [scoreText(.vod_douban_score), scoreText(.vod_score),
+                          scoreText(.rating), scoreText(.score),
+                          scoreText(.douban_score), scoreText(.vod_rating)]
+            .compactMap(validScore).first
+        if let remarksRating = Vod.ratingInRemarks(rawRemarks) {
+            // 备注里的评分已抽去徽章，备注原文去掉该段，防左下备注与
+            // 右上评分徽章重复显示同一分数；其余备注（集数等）保留
+            vodRemarks = remarksRating.cleanedRemarks
+            vodScore = fieldScore ?? remarksRating.valueText ?? ""
+        } else {
+            vodScore = fieldScore ?? ""
+        }
         vodBlurb = (try? c.decode(String.self, forKey: .vod_blurb)) ?? ""
     }
     func encode(to encoder: Encoder) throws {
@@ -231,6 +252,29 @@ struct Vod: Codable, Identifiable, Hashable {
     var ratingText: String? {
         guard let r = rating else { return nil }
         return r == r.rounded() ? String(Int(r)) : String(format: "%.1f", r)
+    }
+    /// 从备注文本里抽「评分：8.5」式评分（冒号可有可无、全半角都认，
+    /// 也认「豆瓣评分：8.5」）。返回有效分（0–10 外视为无分）与去掉
+    /// 评分段后的备注；文本里没有评分段返回 nil。
+    static func ratingInRemarks(_ text: String)
+        -> (value: Double?, valueText: String?, cleanedRemarks: String)? {
+        guard let regex = try? NSRegularExpression(
+            pattern: "(?:豆瓣)?评分\\s*[:：]?\\s*(\\d+(?:\\.\\d+)?)"),
+              let match = regex.firstMatch(
+                in: text, range: NSRange(text.startIndex..., in: text)),
+              let numRange = Range(match.range(at: 1), in: text),
+              let wholeRange = Range(match.range, in: text) else { return nil }
+        let num = Double(text[numRange])
+        let valid = (num ?? 0) > 0 && (num ?? 0) <= 10
+        var cleaned = text
+        cleaned.removeSubrange(wholeRange)
+        // 评分段去掉后收拾残留分隔符与多余空白，如「更新至12集 · 」→「更新至12集」
+        cleaned = cleaned
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: CharacterSet(charactersIn: " ·|/、,，;；-—"))
+        return (valid ? num : nil,
+                valid ? num.map { String($0) } : nil,
+                cleaned)
     }
     /// 首页 Hero 两行简介：优先 vod_blurb，其次 vod_content，去标签、解码 HTML 实体、压空白
     var synopsis: String {
