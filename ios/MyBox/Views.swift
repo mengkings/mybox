@@ -289,9 +289,13 @@ struct PlayerScreen: View {
                     .ignoresSafeArea()
             }
             // 手势层：单击/双击/长按倍速/滑动音量亮度进度（按播放控制设置）
+            // tvOS 无 DragGesture/触摸手势，整层不编译，遥控器走 mbPlayerRemote
+            // + 进度条 mbSeekFocus；iOS 原样。
+            #if !os(tvOS)
             Color.clear.contentShape(Rectangle())
                 .gesture(playerGesture)
-                .allowsHitTesting(!locked && !MBPlatform.isTV)
+                .allowsHitTesting(!locked)
+            #endif
             if DanmakuSettings.enabled, !item.isLive, !danmaku.isEmpty {
                 DanmakuOverlay(comments: danmaku, current: current)
             }
@@ -643,6 +647,8 @@ struct PlayerScreen: View {
             }
             .frame(height: 28)
             .contentShape(Rectangle())
+            // tvOS 无 DragGesture：进度条靠 mbSeekFocus 左右键快进/退
+            #if !os(tvOS)
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { v in
                     scrubbing = true
@@ -658,6 +664,7 @@ struct PlayerScreen: View {
                     updateNowPlaying()
                     scheduleHide()
                 })
+            #endif
         }
         .frame(height: 28)
     }
@@ -1048,6 +1055,7 @@ struct PlayerScreen: View {
 
     // MARK: - 手势（按播放控制设置）
 
+    #if !os(tvOS)
     private var playerGesture: some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { v in
@@ -1121,6 +1129,7 @@ struct PlayerScreen: View {
                 handleTap(at: v.location)
             }
     }
+    #endif
 
     private func handleTap(at loc: CGPoint) {
         let now = Date()

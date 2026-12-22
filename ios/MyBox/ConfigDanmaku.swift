@@ -272,7 +272,7 @@ struct DanmakuSettingsView: View {
             }
             Section("弹幕 API") {
                 TextField("http://127.0.0.1:9321/87654321", text: $apiBase)
-                    .autocapitalization(.none).mbURLKeyboard()
+                    .mbNoAutocapitalization().mbURLKeyboard()
                 Text("本地弹幕服务地址（含 token 路径），在配置中心「弹幕设置」里看。服务没起或匹配不到时不显示弹幕、不报错。")
                     .font(.footnote).foregroundColor(.gray)
             }

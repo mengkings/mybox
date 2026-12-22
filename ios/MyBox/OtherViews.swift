@@ -291,7 +291,7 @@ struct SearchView: View {
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass").foregroundColor(.gray)
                 TextField("片名", text: $keyword)
-                    .autocapitalization(.none)
+                    .mbNoAutocapitalization()
                     .submitLabel(.search)
                     .focused($fieldFocused)
                     .onSubmit {
@@ -892,7 +892,7 @@ struct MineView: View {
                     card {
                         VStack(alignment: .leading, spacing: 10) {
                             TextField("https://…/live.txt 或 .m3u（留空用视频源自带）", text: $liveInput)
-                                .autocapitalization(.none).mbURLKeyboard()
+                                .mbNoAutocapitalization().mbURLKeyboard()
                                 .foregroundColor(.black)
                                 .padding(.horizontal, 12).padding(.vertical, 10)
                                 .background(Color.black.opacity(0.05),
@@ -1142,7 +1142,7 @@ struct TMDBSettingsView: View {
                 Section {
                     SecureField(hasSavedKey ? "已保存，输入新密钥可替换" : "TMDB API 密钥",
                                 text: $keyInput)
-                        .autocapitalization(.none)
+                        .mbNoAutocapitalization()
                         .autocorrectionDisabled()
                         .foregroundColor(.black)
                     HStack {
@@ -1196,7 +1196,7 @@ struct SourceSettingsView: View {
             List {
                 Section {
                     TextField(MBPlatform.isTV ? "视频源地址：config.json（猫爪源 TV 版暂不支持）" : "视频源地址：config.json 或猫爪 index.js.md5", text: $urlInput)
-                        .autocapitalization(.none).mbURLKeyboard()
+                        .mbNoAutocapitalization().mbURLKeyboard()
                         .foregroundColor(.black)
                     TextField("名称（可选）", text: $nameInput)
                         .foregroundColor(.black)
@@ -1482,7 +1482,7 @@ struct PushView: View {
                     .font(.system(size: 32, weight: .heavy)).foregroundColor(.black)
                 VStack(spacing: 0) {
                     TextField("请输入推送链接", text: $link)
-                        .autocapitalization(.none).mbURLKeyboard()
+                        .mbNoAutocapitalization().mbURLKeyboard()
                         .focused($linkFocused)
                         .foregroundColor(.black)
                         .padding(.vertical, 14)

@@ -100,6 +100,16 @@ extension View {
         #endif
     }
 
+    /// autocapitalization(.none)：旧修饰符 tvOS 不可用，tvOS 线性键盘无自动大写
+    @ViewBuilder
+    func mbNoAutocapitalization() -> some View {
+        #if os(tvOS)
+        self
+        #else
+        self.autocapitalization(.none)
+        #endif
+    }
+
     /// scrollDismissesKeyboard：tvOS 键盘靠 Menu 键收起，无操作
     @ViewBuilder
     func mbScrollDismissKeyboard() -> some View {

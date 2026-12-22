@@ -522,7 +522,7 @@ struct EmptySourceView: View {
                 .foregroundColor(.gray)
                 .multilineTextAlignment(.center)
             TextField(MBPlatform.isTV ? "https://…/config.json" : "https://…/config.json 或 …/index.js.md5", text: $input)
-                .autocapitalization(.none)
+                .mbNoAutocapitalization()
                 .mbURLKeyboard()
                 .foregroundColor(.black)
                 .padding(.horizontal, 16).padding(.vertical, 13)
