@@ -82,23 +82,24 @@ class TvHomeActivity : BaseActivity() {
             elevation = dp(16).toFloat()
         }
         // tvOS-style top tab bar: centered floating glass pill, text tabs
-        liveButton = tabButton(getString(R.string.tab_home)) {
+        liveButton = tabButton("首页") {
             section = 0; rails.clear(); rowAdapter.clear(); renderHome()
         }
         navigation.addView(liveButton, LinearLayout.LayoutParams(-2, dp(48)))
         navigation.addView(tabButton("直播") { // i18n: keep(tvOS tab label)
             startActivity(Intent(this, LivePlayActivity::class.java))
         }, LinearLayout.LayoutParams(-2, dp(48)).apply { leftMargin = dp(8) })
-        navigation.addView(tabButton(getString(R.string.tv_ui_003)) { showSearch() },
+        navigation.addView(tabButton("搜索") { showSearch() },
             LinearLayout.LayoutParams(-2, dp(48)).apply { leftMargin = dp(8) })
-        navigation.addView(tabButton(getString(R.string.tv_ui_005)) {
+        navigation.addView(tabButton("收藏") {
             section = 3; showRecords()
         }, LinearLayout.LayoutParams(-2, dp(48)).apply { leftMargin = dp(8) })
-        navigation.addView(tabButton(getString(R.string.tv_ui_009)) { showTopMenu() },
+        navigation.addView(tabButton("设置") { showTopMenu() },
             LinearLayout.LayoutParams(-2, dp(48)).apply { leftMargin = dp(8) })
         root.addView(navigation, FrameLayout.LayoutParams(-2, dp(64), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
             topMargin = dp(24)
         })
+        navigation.visibility = View.GONE
         val bottom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         bottomLayout = bottom
         categoryNavigation = LinearLayout(this).apply {
@@ -125,9 +126,10 @@ class TvHomeActivity : BaseActivity() {
         root.viewTreeObserver.addOnGlobalFocusChangeListener { _, newFocus ->
             when {
                 newFocus == null -> Unit
-                isDescendant(newFocus, navigation) -> setCollapsed(false)
-                isDescendant(newFocus, categoryNavigation) || isDescendant(newFocus, rowsFrame) ->
-                    setCollapsed(true)
+                isDescendant(newFocus, navigation) -> { showNavigation(); setCollapsed(false) }
+                isDescendant(newFocus, categoryNavigation) || isDescendant(newFocus, rowsFrame) -> {
+                    hideNavigation(); setCollapsed(true)
+                }
             }
         }
         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R &&
@@ -186,13 +188,15 @@ class TvHomeActivity : BaseActivity() {
                     rails.clear()
                     rowAdapter.clear()
                     renderHome()
-                    liveButton.requestFocus()
-                } else if (!navigation.hasFocus()) liveButton.requestFocus()
+                    focusContent()
+                } else if (navigation.visibility == View.VISIBLE) {
+                    hideNavigation(); focusContent()
+                }
                 else AlertDialog.Builder(this@TvHomeActivity).setMessage(getString(R.string.tv_ui_012))
                     .setPositiveButton(getString(R.string.tv_ui_013)) { _, _ -> finish() }.setNegativeButton(getString(R.string.tv_ui_014), null).show()
             }
         })
-        liveButton.requestFocus()
+        focusContent()
         intent.getStringExtra("tv_search")?.let(::startSearch)
     }
 
@@ -617,7 +621,7 @@ class TvHomeActivity : BaseActivity() {
             scaleType = ImageView.ScaleType.CENTER_CROP
         }, FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER))
         root.addView(badge, LinearLayout.LayoutParams(dp(36), dp(36)))
-        val text = label("LIVE", 17f).apply {
+        val text = label("直播", 17f).apply {
             gravity = Gravity.CENTER
             setTypeface(null, android.graphics.Typeface.BOLD)
             setPadding(dp(12), 0, 0, 0)
@@ -742,10 +746,40 @@ class TvHomeActivity : BaseActivity() {
         )
     }
 
+    private fun showNavigation() {
+        if (navigation.visibility == View.VISIBLE) return
+        navigation.visibility = View.VISIBLE
+        navigation.alpha = 0f
+        navigation.translationY = -dp(24).toFloat()
+        navigation.animate().alpha(1f).translationY(0f).setDuration(200).start()
+    }
+
+    private fun hideNavigation() {
+        if (navigation.visibility != View.VISIBLE) return
+        navigation.animate().alpha(0f).translationY(-dp(24).toFloat()).setDuration(180)
+            .withEndAction { navigation.visibility = View.GONE }.start()
+    }
+
+    private fun focusContent() {
+        (categoryNavigation.getChildAt(0) ?: rowsFrame).requestFocus()
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_DPAD_UP && navigation.visibility != View.VISIBLE &&
+            (categoryNavigation.hasFocus() || (!rowsFrame.hasFocus() && !navigation.hasFocus()))) {
+            showNavigation()
+            liveButton.requestFocus()
+            return true
+        }
+        if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN && navigation.hasFocus()) {
+            hideNavigation()
+            focusContent()
+            return true
+        }
         if (keyCode == KeyEvent.KEYCODE_MENU) {
             if (collapsed) {
                 setCollapsed(false)
+                showNavigation()
                 liveButton.requestFocus()
             } else {
                 setCollapsed(true)
