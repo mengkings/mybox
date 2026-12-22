@@ -147,7 +147,12 @@ class TvHomeActivity : BaseActivity() {
                 clipToPadding = false
                 horizontalSpacing = dp(18)
             }
-            if (item is Movie.Video) hero.bind(item)
+            if (item is Movie.Video) {
+                hero.bind(item)
+                val rec = home.rec.value.videos
+                val index = rec.indexOfFirst { it.id == item.id && it.sourceKey == item.sourceKey }
+                if (index >= 0) hero.setDots(rec.size, index)
+            }
         }
         supportFragmentManager.beginTransaction().replace(frame.id, rows).commitNow()
         lifecycleScope.launch {
@@ -267,6 +272,11 @@ class TvHomeActivity : BaseActivity() {
                 }, LinearLayout.LayoutParams(-2, dp(38)).apply { rightMargin = dp(12) })
             }
         }
+        val continueVideos = history.items.value.take(20).map { item ->
+            Movie.Video().apply { id = item.id; name = item.name; pic = item.pic; sourceKey = item.sourceKey }
+        }
+        if (continueVideos.isNotEmpty()) updateRail("continue", "继续观看", continueVideos, first = true)
+        else removeRail("continue")
         val firstPartition = home.partitions.value.firstOrNull { it.videos.isNotEmpty() }
         val videos = recommended.ifEmpty { firstPartition?.videos.orEmpty() }
         selectCategoryChip(if (recommended.isNotEmpty()) null else firstPartition?.sort?.id)
@@ -287,10 +297,13 @@ class TvHomeActivity : BaseActivity() {
         rails.keys.filter { it.startsWith("partition:") && it !in partitionKeys }
             .toList().forEach { removeRail(it) }
         val first = videos.firstOrNull()
-        if (!hero.hasVideo && first != null) hero.bind(first)
+        if (!hero.hasVideo && first != null) {
+            hero.bind(first)
+            hero.setDots(videos.size, 0)
+        }
     }
 
-    private fun updateRail(key: String, title: String, items: List<Any>) {
+    private fun updateRail(key: String, title: String, items: List<Any>, first: Boolean = false) {
         val existing = rails[key]
         if (existing != null) {
             existing.second.setItems(items, TvItemDiff)
@@ -299,7 +312,7 @@ class TvHomeActivity : BaseActivity() {
             adapter.addAll(0, items)
             val row = ListRow(HeaderItem(title), adapter)
             rails[key] = row to adapter
-            rowAdapter.add(row)
+            if (first) rowAdapter.add(0, row) else rowAdapter.add(row)
         }
     }
 

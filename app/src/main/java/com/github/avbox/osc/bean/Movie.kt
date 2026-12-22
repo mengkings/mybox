@@ -80,6 +80,10 @@ class Movie : Serializable {
         var doubanScore: Double? = null
 
         @JvmField
+        @XStreamAlias("score")
+        var score: Double? = null
+
+        @JvmField
         @XStreamAlias("actor")
         var actor: String? = null
 

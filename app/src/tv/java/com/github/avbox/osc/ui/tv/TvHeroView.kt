@@ -26,8 +26,10 @@ internal class TvHeroView(
     private val nextImage = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; alpha = 0f }
     private val title = text(54f).apply { setTypeface(null, android.graphics.Typeface.BOLD) }
     private val logo = ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_START; visibility = GONE }
-    private val metadata = text(21f)
-    private val overview = text(19f).apply { maxLines = 2; setLineSpacing(0f, 1.25f); ellipsize = android.text.TextUtils.TruncateAt.END }
+    private val metadata = text(19f).apply { setTextColor(0xE6FFFFFF.toInt()) }
+    private val overview = text(18f).apply { maxLines = 2; setLineSpacing(0f, 1.3f); ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(0xD9FFFFFF.toInt()) }
+    private val ratings = text(18f)
+    private val dots = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
     private var current: String? = null
     private var request: Job? = null
     private lateinit var column: LinearLayout
@@ -62,9 +64,11 @@ internal class TvHeroView(
             addView(logo, LinearLayout.LayoutParams(dp(340), dp(150)))
             addView(metadata)
             addView(overview)
+            addView(ratings)
         }
-        addView(column, LayoutParams((resources.displayMetrics.widthPixels * .48f).toInt(), -2,
-            Gravity.BOTTOM or Gravity.START).apply { bottomMargin = dp(340) })
+        addView(column, LayoutParams((resources.displayMetrics.widthPixels * .44f).toInt(), -2,
+            Gravity.BOTTOM or Gravity.START).apply { bottomMargin = dp(344) })
+        addView(dots, LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(332) })
         title.text = "mybox"
         overview.text = context.getString(R.string.tv_ui_001)
     }
@@ -80,7 +84,8 @@ internal class TvHeroView(
         title.visibility = VISIBLE
         logo.visibility = GONE
         logo.setImageDrawable(null)
-        metadata.text = heroMetadata(video)
+        metadata.text = heroMetaLine(video)
+        ratings.text = heroRatings(video)
         overview.text = android.text.Html.fromHtml(video.des.orEmpty(), android.text.Html.FROM_HTML_MODE_LEGACY)
         request = scope.launch {
             delay(250)
@@ -91,7 +96,8 @@ internal class TvHeroView(
                     showBackdrop(backdrop)
                 }
                 overview.text = android.text.Html.fromHtml(result.overview, android.text.Html.FROM_HTML_MODE_LEGACY)
-                metadata.text = heroMetadata(video, result.rating, result.genres)
+                metadata.text = heroMetaLine(video, result.genres)
+                ratings.text = heroRatings(video, result.rating)
                 result.logo?.let {
                     logo.setImageBitmap(it)
                     logo.visibility = VISIBLE
@@ -101,21 +107,35 @@ internal class TvHeroView(
         }
     }
 
-    private fun heroMetadata(video: Movie.Video, tmdb: Double = 0.0, genres: List<String> = emptyList()): CharSequence {
-        val note = video.note?.trim()?.takeUnless {
-            Regex("""^(?:评分\s*[:：]?\s*)0(?:\.0+)?$""").matches(it)
+    /** 类型 · 日期（截图左下第二行）。 */
+    private fun heroMetaLine(video: Movie.Video, genres: List<String> = emptyList()): String {
+        val genre = genres.filter { it.isNotBlank() }.take(2).joinToString(" ")
+            .ifBlank { video.type.orEmpty() }
+        val date = video.last?.take(10)?.takeIf { it.matches(Regex("""\d{4}-\d{2}-\d{2}""")) }
+            ?: video.year.takeIf { it > 0 }?.toString()
+        return listOfNotNull(genre.ifBlank { null }, date).joinToString("  ")
+    }
+
+    /** 多评分行：有几个显示几个（豆瓣/TMDB/站内/备注），不编造。 */
+    private fun heroRatings(video: Movie.Video, tmdb: Double = 0.0): CharSequence {
+        val remarkScore = video.note?.let {
+            Regex("""评分\s*[:：]?\s*(\d+(?:\.\d+)?)""").find(it)?.groupValues?.get(1)?.toDoubleOrNull()
+        }?.takeIf { it > 0 && it <= 10 }
+        val items = mutableListOf<Triple<String, Double, Int>>()
+        video.doubanScore?.takeIf { it > 0 && it <= 10 }?.let {
+            items += Triple("✓ " + context.getString(R.string.tv_douban_badge), it, 0xFFE8A2D8.toInt())
         }
-        val parts = listOfNotNull(
-            video.year.takeIf { it > 0 }?.toString(),
-            note,
-            genres.filter { it.isNotBlank() }.take(2).joinToString(" / ").ifBlank { video.type.orEmpty() },
-        ).filter { it.isNotBlank() }.distinct()
-        val douban = video.doubanScore?.takeIf { it > 0 && it <= 10 }
-        val tmdbRating = tmdb.takeIf { it > 0 && it <= 10 }
-        if (douban == null && tmdbRating == null) return parts.joinToString("  ·  ")
-        return android.text.SpannableStringBuilder(parts.joinToString("  ·  ")).apply {
-            fun badge(label: String, value: Double, color: Int) {
-                if (isNotEmpty()) append("   ")
+        tmdb.takeIf { it > 0 && it <= 10 }?.let { items += Triple("TMDB", it, 0xFF7ADCC6.toInt()) }
+        video.score?.takeIf { it > 0 && it <= 10 }?.let {
+            if (items.none { item -> item.second == it }) items += Triple("评分", it, 0xFFFFC24D.toInt())
+        }
+        remarkScore?.let {
+            if (items.none { item -> item.second == it }) items += Triple("评分", it, 0xFFFFC24D.toInt())
+        }
+        if (items.isEmpty()) return ""
+        return android.text.SpannableStringBuilder().apply {
+            items.forEach { (label, value, color) ->
+                if (isNotEmpty()) append("    ")
                 val start = length
                 append(label).append(" ").append(String.format(java.util.Locale.ROOT, "%.1f", value))
                 setSpan(android.text.style.ForegroundColorSpan(color), start, length,
@@ -123,9 +143,27 @@ internal class TvHeroView(
                 setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), start, length,
                     android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
-            if (tmdbRating != null) badge("TMDB", tmdbRating, 0xFF7ADCC6.toInt())
-            if (douban != null) badge("✓ " + context.getString(R.string.tv_douban_badge), douban, 0xFFE8A2D8.toInt())
         }
+    }
+
+    /** 圆点指示：count 个，index 高亮（截图大封面底部居中）。 */
+    fun setDots(count: Int, index: Int) {
+        val total = count.coerceIn(0, 12)
+        if (dots.childCount != total) {
+            dots.removeAllViews()
+            repeat(total) {
+                dots.addView(android.view.View(context), LinearLayout.LayoutParams(dp(7), dp(7)).apply {
+                    leftMargin = dp(4); rightMargin = dp(4)
+                })
+            }
+        }
+        for (i in 0 until dots.childCount) {
+            dots.getChildAt(i).background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(if (i == index) Color.WHITE else 0x66FFFFFF)
+            }
+        }
+        dots.visibility = if (total > 1) VISIBLE else GONE
     }
 
     private fun showBackdrop(bitmap: android.graphics.Bitmap) {
