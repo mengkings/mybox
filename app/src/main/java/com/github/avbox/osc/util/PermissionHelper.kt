@@ -43,20 +43,41 @@ object PermissionHelper {
         )
     }
 
+    // 设备 API < 30 但 targetSdk >= 33 时，READ/WRITE_EXTERNAL_STORAGE
+    // 已被系统废弃，XXPermissions 会直接抛异常导致闪退（安卓 9 电视盒子）。
+    // 这种组合下不申请存储权限、直接放行进首页，本地文件能不能读由
+    // 实际文件访问结果决定。
+    private fun storagePermissionUnsupported(context: Context): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.R &&
+            context.applicationInfo.targetSdkVersion >= Build.VERSION_CODES.TIRAMISU
+
     @JvmStatic
     fun isStorageGranted(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            XXPermissions.isGrantedPermission(context, PermissionLists.getManageExternalStoragePermission())
-        ) {
-            return true
+        if (storagePermissionUnsupported(context)) return true
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                XXPermissions.isGrantedPermission(context, PermissionLists.getManageExternalStoragePermission())
+            ) {
+                return true
+            }
+            XXPermissions.isGrantedPermissions(context, storagePermissions())
+        } catch (e: Throwable) {
+            true
         }
-        return XXPermissions.isGrantedPermissions(context, storagePermissions())
     }
 
     @JvmStatic
     fun requestStorage(activity: Activity, callback: OnPermissionCallback) {
         hostAskAt = SystemClock.elapsedRealtime()
-        XXPermissions.with(activity).permissions(storagePermissions()).request(callback)
+        if (storagePermissionUnsupported(activity)) {
+            callback.onResult(emptyList(), true)
+            return
+        }
+        try {
+            XXPermissions.with(activity).permissions(storagePermissions()).request(callback)
+        } catch (e: Throwable) {
+            callback.onResult(emptyList(), true)
+        }
     }
 
     @JvmStatic
