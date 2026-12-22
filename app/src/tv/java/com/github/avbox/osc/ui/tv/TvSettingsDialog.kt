@@ -28,6 +28,13 @@ internal class TvSettingsDialog(
 ) : Dialog(context, R.style.TvTheme) {
     init {
         val content = LinearLayout(context).apply {
+            addView(TextView(context).apply {
+                text = context.getString(page)
+                setTextColor(Color.WHITE)
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 34 * tvLayoutScale(context))
+                setPadding(dp(6), 0, 0, dp(22))
+            })
             orientation = LinearLayout.VERTICAL
             setPadding(dp(30), dp(26), dp(30), dp(24))
         }
@@ -129,10 +136,8 @@ internal class TvSettingsDialog(
             gravity = Gravity.CENTER_VERTICAL
             isFocusable = true
             isClickable = true
-            background = android.graphics.drawable.GradientDrawable().apply {
-                cornerRadius = dp(8).toFloat()
-                colors = intArrayOf(0xFF191D22.toInt(), 0xFF192E40.toInt())
-            }
+            background = glassRowBackground(false)
+            elevation = dp(6).toFloat()
             setPadding(dp(20), 0, dp(20), 0)
         }
         row.addView(text(context.getString(cell.title), 24), LinearLayout.LayoutParams(0, -1, 1f))
@@ -144,19 +149,26 @@ internal class TvSettingsDialog(
         row.addView(value)
         row.setOnClickListener { cell.action(); value.text = cell.value() }
         row.setOnFocusChangeListener { _, focused ->
-            row.background = android.graphics.drawable.GradientDrawable().apply {
-                cornerRadius = dp(8).toFloat()
-                colors = if (focused) intArrayOf(Color.WHITE, Color.WHITE) else intArrayOf(0xFF191D22.toInt(), 0xFF192E40.toInt())
-            }
+            row.background = glassRowBackground(focused)
             for (index in 0 until row.childCount) {
                 (row.getChildAt(index) as? TextView)?.setTextColor(if (focused) Color.BLACK else Color.WHITE)
             }
-            row.scaleX = if (focused) 1.01f else 1f
-            row.scaleY = if (focused) 1.01f else 1f
+            row.animate().scaleX(if (focused) 1.02f else 1f).scaleY(if (focused) 1.02f else 1f)
+                .setDuration(160).start()
             value.text = cell.value()
         }
         return row
     }
+
+    private fun glassRowBackground(focused: Boolean) =
+        android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+            if (focused) intArrayOf(Color.WHITE, 0xFFF2F2F7.toInt())
+            else intArrayOf(0x40FFFFFF, 0x1FFFFFFF),
+        ).apply {
+            cornerRadius = dp(16).toFloat()
+            if (!focused) setStroke(dp(1), 0x33FFFFFF)
+        }
 
     private fun choose(title: Int, choices: List<Int>, current: Int, select: (Int) -> Unit) {
         chooseLabels(title, choices.map(Int::toString), choices.indexOf(current)) { select(choices[it]) }

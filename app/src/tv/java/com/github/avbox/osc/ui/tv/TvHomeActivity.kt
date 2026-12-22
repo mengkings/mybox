@@ -69,7 +69,18 @@ class TvHomeActivity : BaseActivity() {
         }
         hero = TvHeroView(this, lifecycleScope)
         root.addView(hero, FrameLayout.LayoutParams(-1, -1))
-        navigation = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        navigation = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0x4DFFFFFF, 0x26FFFFFF, 0x14FFFFFF),
+            ).apply {
+                cornerRadius = dp(999).toFloat()
+                setStroke(dp(1), 0x59FFFFFF)
+            }
+            elevation = dp(16).toFloat()
+        }
         liveButton = livePill { startActivity(Intent(this, LivePlayActivity::class.java)) }
         navigation.addView(liveButton, LinearLayout.LayoutParams(dp(132), dp(44)))
         navigation.addView(View(this), LinearLayout.LayoutParams(0, dp(44), 1f))
@@ -516,8 +527,8 @@ class TvHomeActivity : BaseActivity() {
                 focused -> setColor(Color.WHITE)
                 selected -> setColor(0xFFB9B9B9.toInt())
                 else -> {
-                    setColor(0x59000000)
-                    setStroke(dp(1), 0x2EFFFFFF)
+                    setColor(0x33FFFFFF)
+                    setStroke(dp(1), 0x4DFFFFFF)
                 }
             }
         }
@@ -539,7 +550,11 @@ class TvHomeActivity : BaseActivity() {
             addState(intArrayOf(android.R.attr.state_selected), pillBackground(false, true))
             addState(intArrayOf(), pillBackground(false, false))
         }
-        setOnFocusChangeListener { _, _ -> refreshCategoryChips() }
+        setOnFocusChangeListener { view, focused ->
+            refreshCategoryChips()
+            view.animate().scaleX(if (focused) 1.08f else 1f).scaleY(if (focused) 1.08f else 1f)
+                .setDuration(160).start()
+        }
         setOnClickListener { click() }
         categoryChips.add(this)
     }
@@ -574,8 +589,10 @@ class TvHomeActivity : BaseActivity() {
             setPadding(dp(12), 0, 0, 0)
         }
         root.addView(text, LinearLayout.LayoutParams(-2, -1))
-        root.setOnFocusChangeListener { _, focused ->
+        root.setOnFocusChangeListener { view, focused ->
             text.setTextColor(if (focused) Color.BLACK else Color.WHITE)
+            view.animate().scaleX(if (focused) 1.06f else 1f).scaleY(if (focused) 1.06f else 1f)
+                .setDuration(160).start()
         }
         root.setOnClickListener { click() }
         return root
@@ -596,8 +613,10 @@ class TvHomeActivity : BaseActivity() {
             scaleType = ImageView.ScaleType.CENTER_INSIDE
         }
         root.addView(icon, FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
-        root.setOnFocusChangeListener { _, focused ->
+        root.setOnFocusChangeListener { view, focused ->
             if (focused) icon.setColorFilter(Color.BLACK) else icon.clearColorFilter()
+            view.animate().scaleX(if (focused) 1.1f else 1f).scaleY(if (focused) 1.1f else 1f)
+                .setDuration(160).start()
         }
         root.setOnClickListener { click() }
         return root
@@ -711,7 +730,7 @@ private class TvRowHeaderPresenter(private val dp: (Int) -> Int) : RowHeaderPres
         val title = TextView(parent.context).apply {
             setTextColor(Color.WHITE)
             setTypeface(null, android.graphics.Typeface.BOLD)
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, dp(19).toFloat())
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, dp(22).toFloat())
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(48), dp(10), dp(48), dp(2))
             isFocusable = false
