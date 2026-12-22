@@ -148,6 +148,9 @@
         </provider>
 
         <meta-data
+            android:name="ScopedStorage"
+            android:value="true" />
+        <meta-data
             android:name="design_width_in_dp"
             android:value="1280" />
         <meta-data
