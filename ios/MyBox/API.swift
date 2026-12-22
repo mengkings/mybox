@@ -484,6 +484,10 @@ struct API {
     /// 自动重试一次；仍失败给具体原因，不再只报「无法连接服务器」。
     private static func spiderCall(site: Site, action: String,
                                    body: [String: Any]) async throws -> Data {
+        #if os(tvOS)
+        // tvOS 无 Node 引擎，猫爪站已在 Site.supported 排除；这里兜底明说
+        throw APIError.message("Apple TV 版暂不支持猫爪 JS 源（官方 Node 运行时没有 tvOS 版），请用采集站/直播源")
+        #else
         do {
             return try await spiderCallOnce(site: site, action: action, body: body)
         } catch let e as APIError {
@@ -509,6 +513,7 @@ struct API {
                 throw APIError.message("引擎探活通但 \(action) 仍连不上（当前端口 \(CatNodeEngine.currentPort)）：\(error.localizedDescription)")
             }
         }
+        #endif
     }
 
     private static func spiderCallOnce(site: Site, action: String,

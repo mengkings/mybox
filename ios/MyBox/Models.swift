@@ -31,8 +31,16 @@ struct Site: Codable, Identifiable, Hashable {
     /// 猫爪站：api 是本地 Node 引擎的 /spider/:key/:type 路径
     var isSpider: Bool { api.hasPrefix("/spider/") }
     /// 采集站 type 0/1 + 猫爪站（内嵌 Node 运行时跑爬虫脚本）可用；
-    /// 其余 type 3 JAR 爬虫站仍不支持
-    var supported: Bool { type == 0 || type == 1 || isSpider }
+    /// 其余 type 3 JAR 爬虫站仍不支持。
+    /// tvOS 无 Node 运行时：猫爪站一律不可用（不进站点列表/搜索），
+    /// 采集站与直播照常。
+    var supported: Bool {
+        #if os(tvOS)
+        return (type == 0 || type == 1) && !isSpider
+        #else
+        return type == 0 || type == 1 || isSpider
+        #endif
+    }
     /// 配置中心站（登录夸克/百度等网盘 Cookie）：不进站点列表，单独入口保留
     var isConfigCenter: Bool {
         name.contains("配置") && (name.contains("中心") || key.lowercased().contains("config"))

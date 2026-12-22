@@ -12,12 +12,14 @@ extension Color {
 /// 只靠 requestGeometryUpdate 在侧载容器环境会被拒（3.6.0 真机仍竖版），
 /// 必须由 AppDelegate supportedInterfaceOrientationsFor 返回当前锁。
 final class AppDelegate: NSObject, UIApplicationDelegate {
+    #if !os(tvOS)
     static var orientationLock: UIInterfaceOrientationMask = .portrait
     func application(_ application: UIApplication,
                      supportedInterfaceOrientationsFor window: UIWindow?)
         -> UIInterfaceOrientationMask {
         Self.orientationLock
     }
+    #endif
 }
 
 @main
@@ -74,6 +76,8 @@ struct RootView: View {
         // SwiftUI 修饰符，运行时给底层 UITabBarController 设属性
         // （rawValue 2=onScrollDown），iOS<26 无此属性自动跳过。
         .background(TabBarMinimizeInstaller())
+        // tvOS：启动页盖着时禁用底下 TabView，焦点只落在启动页按钮上
+        .disabled(MBPlatform.isTV && showSplash)
         // 4.5.0：启动页消失不做任何动画。4.4.0 的 .animation(value: showSplash)
         // 挂在 TabView 上，进首页那一刻会动画液态玻璃底栏的 UIKit 容器，
         // 在侧载容器里进首页即闪退；启动页改为直接移除，TabView 本体零动画。
@@ -120,7 +124,7 @@ struct SplashView: View {
                 Image("SplashIcon")
                     .resizable()
                     .scaledToFit()
-                    .frame(width: 176, height: 176)
+                    .frame(width: MBPlatform.isTV ? 260 : 176, height: MBPlatform.isTV ? 260 : 176)
                     .clipShape(RoundedRectangle(cornerRadius: 40))
                     .overlay {
                         // 光泽斜扫过图标
@@ -137,7 +141,7 @@ struct SplashView: View {
                     .scaleEffect(breathing ? 1.045 : 1)
                     .opacity(iconIn ? 1 : 0)
                 Text("mybox")
-                    .font(.system(size: 30, weight: .heavy))
+                    .font(.system(size: MBPlatform.isTV ? 46 : 30, weight: .heavy))
                     .foregroundColor(.black)
                     .opacity(textIn ? 1 : 0)
                     .offset(y: textIn ? 0 : 14)
@@ -163,6 +167,7 @@ struct SplashView: View {
                         .font(.body.weight(.semibold))
                         .foregroundColor(.white)
                         .buttonStyle(SplashButtonStyle())
+                        .mbFocus()
                         .padding(.top, 8)
                     }
                 } else {
@@ -189,7 +194,7 @@ struct SplashView: View {
                                 .overlay(Circle().stroke(Color.black.opacity(0.08), lineWidth: 0.5))
                                 .shadow(color: .black.opacity(0.06), radius: 8, y: 3)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.plain).mbFocus()
                         Spacer()
                         Button { showShare = true } label: {
                             Image(systemName: "square.and.arrow.up")
@@ -200,7 +205,7 @@ struct SplashView: View {
                                 .overlay(Circle().stroke(Color.black.opacity(0.08), lineWidth: 0.5))
                                 .shadow(color: .black.opacity(0.06), radius: 8, y: 3)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.plain).mbFocus()
                     }
                     .padding(.horizontal, 20)
                     .padding(.top, 8)
@@ -233,7 +238,30 @@ struct SplashView: View {
     }
 }
 
-/// 系统分享面板（源地址 + 引擎日志）
+/// 系统分享面板（源地址 + 引擎日志）。
+/// tvOS 无 UIActivityViewController/分享面板：直接把文本摆出来看。
+#if os(tvOS)
+struct ShareSheet: View {
+    let items: [Any]
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                Text(items.compactMap { $0 as? String }.joined(separator: "\n\n"))
+                    .font(.system(size: 22))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(40)
+            }
+            .navigationTitle("源地址 / 日志")
+            .toolbar {
+                ToolbarItem(placement: .mbTopTrailing) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+        }
+    }
+}
+#else
 struct ShareSheet: UIViewControllerRepresentable {
     let items: [Any]
     func makeUIViewController(context: Context) -> UIActivityViewController {
@@ -241,6 +269,7 @@ struct ShareSheet: UIViewControllerRepresentable {
     }
     func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
 }
+#endif
 
 private struct SplashButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
@@ -268,6 +297,9 @@ private struct TabBarMinimizeInstaller: UIViewRepresentable {
         DispatchQueue.main.async { Self.install(from: uiView) }
     }
     private static func install(from view: UIView) {
+        #if os(tvOS)
+        return // tvOS 顶栏无收缩行为，不碰 UITabBarController
+        #else
         guard let root = view.window?.rootViewController else { return }
         var stack: [UIViewController] = [root]
         var seen = Set<ObjectIdentifier>()
@@ -285,5 +317,6 @@ private struct TabBarMinimizeInstaller: UIViewRepresentable {
             stack.append(contentsOf: vc.children)
             if let presented = vc.presentedViewController { stack.append(presented) }
         }
+        #endif
     }
 }

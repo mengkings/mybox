@@ -1,8 +1,11 @@
 import SwiftUI
+#if !os(tvOS)
 import WebKit
+#endif
 
 // MARK: - 配置中心（源自带网页：登录/设置/同步/备份全在里面）
 
+#if !os(tvOS)
 /// 打开源自带的配置中心网页。端口自动发现：2333（MiraPlay 同款源）、
 /// 9988（源直占）、9989（监督代理）逐个探 /website，通的那个全屏打开。
 /// 站源/网盘开关以这个网页为准，App 侧不重复造开关。
@@ -31,19 +34,19 @@ struct ConfigCenterView: View {
                             .font(.subheadline).foregroundColor(.gray)
                             .multilineTextAlignment(.center)
                         Button("重试") { Task { await probe() } }
-                            .buttonStyle(.borderedProminent)
+                            .mbBorderedProminent()
                     }.padding(24)
                 }
             }
             .navigationTitle("配置中心")
-            .navigationBarTitleDisplayMode(.inline)
+            .mbInlineTitle()
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .mbTopLeading) {
                     Button { if webView.canGoBack { webView.goBack() } } label: {
                         Image(systemName: "chevron.left")
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .mbTopTrailing) {
                     HStack(spacing: 16) {
                         Button { webView.reload() } label: { Image(systemName: "arrow.clockwise") }
                         Button("关闭") { dismiss() }
@@ -84,6 +87,42 @@ private struct ConfigWebView: UIViewRepresentable {
     }
     func updateUIView(_ uiView: WKWebView, context: Context) {}
 }
+
+#else
+/// tvOS 无 WKWebView，配置中心网页打不开：明说，不假装。
+/// 网盘登录/站源开关请在 iPhone 版配置中心操作；采集站与直播不受影响。
+struct ConfigCenterView: View {
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 18) {
+                Image(systemName: "gearshape.2")
+                    .font(.system(size: 64)).foregroundColor(.gray)
+                Text("Apple TV 版打不开配置中心")
+                    .font(.system(size: 32, weight: .bold)).foregroundColor(.black)
+                Text("配置中心是源自带的网页，tvOS 没有网页视图。\n登录网盘、站源/网盘开关、同步备份请在 iPhone 版操作；\n采集站与直播在电视上照常可用。")
+                    .font(.system(size: 22)).foregroundColor(.gray)
+                    .multilineTextAlignment(.center)
+                Button("关闭") { dismiss() }
+                    .font(.system(size: 24, weight: .semibold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 40).padding(.vertical, 16)
+                    .background(Color.miraBlue, in: Capsule())
+                    .buttonStyle(.plain).mbFocus()
+            }
+            .padding(48)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.white)
+            .navigationTitle("配置中心")
+            .toolbar {
+                ToolbarItem(placement: .mbTopTrailing) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+        }
+    }
+}
+#endif
 
 // MARK: - 弹幕（本地 LogVar 弹幕 API，dandanplay 兼容协议）
 
@@ -195,13 +234,15 @@ struct DanmakuOverlay: View {
                     let progress = (current - c.time) / 8
                     let lane = abs(c.text.hashValue) % 8
                     Text(c.text)
-                        .font(.system(size: DanmakuSettings.fontSize, weight: .medium))
+                        .font(.system(size: DanmakuSettings.fontSize
+                                      * (MBPlatform.isTV ? 1.9 : 1), weight: .medium))
                         .foregroundColor(c.color.opacity(DanmakuSettings.opacity))
                         .shadow(color: .black.opacity(0.8), radius: 1, x: 1, y: 1)
                         .lineLimit(1)
                         .fixedSize()
                         .offset(x: geo.size.width - CGFloat(progress) * (geo.size.width + 320),
-                                y: 12 + CGFloat(lane) * (DanmakuSettings.fontSize + 10))
+                                y: 12 + CGFloat(lane) * (DanmakuSettings.fontSize
+                                    * (MBPlatform.isTV ? 1.9 : 1) + 12))
                 }
             }
         }
@@ -220,23 +261,23 @@ struct DanmakuSettingsView: View {
                 Toggle("显示弹幕", isOn: $enabled)
                 HStack {
                     Text("透明度")
-                    Slider(value: $opacity, in: 0.3...1)
+                    MBSlider(value: $opacity, range: 0.3...1)
                     Text("\(Int(opacity * 100))%").monospacedDigit()
                 }
                 HStack {
                     Text("字号")
-                    Slider(value: $fontSize, in: 12...24, step: 1)
+                    MBSlider(value: $fontSize, range: 12...24, step: 1)
                     Text("\(Int(fontSize))").monospacedDigit()
                 }
             }
             Section("弹幕 API") {
                 TextField("http://127.0.0.1:9321/87654321", text: $apiBase)
-                    .autocapitalization(.none).keyboardType(.URL)
+                    .autocapitalization(.none).mbURLKeyboard()
                 Text("本地弹幕服务地址（含 token 路径），在配置中心「弹幕设置」里看。服务没起或匹配不到时不显示弹幕、不报错。")
                     .font(.footnote).foregroundColor(.gray)
             }
         }
         .navigationTitle("弹幕设置")
-        .navigationBarTitleDisplayMode(.inline)
+        .mbInlineTitle()
     }
 }

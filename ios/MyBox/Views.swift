@@ -19,9 +19,14 @@ struct PosterCard: View {
     /// 首页一比一量测样式（5.5.0）：海报高比1.5、片名14、徽章小一号；默认关不影响其他页
     var homeStyle: Bool = false
     @State private var fallbackPic: String?
-    /// 3 列网格卡宽：屏宽减左右边距 16×2 与列距 12×2 后均分，写死防封面原图撑爆溢出。
+    /// 网格卡宽：iOS 3 列（边距 16×2 + 列距 12×2）；tvOS 6 列
+    /// （边距 64×2 + 列距 24×5），海报更大、一行更多。写死防原图撑爆溢出。
     static var gridWidth: CGFloat {
-        (UIScreen.main.bounds.width - 32 - 24) / 3
+        #if os(tvOS)
+        return (UIScreen.main.bounds.width - 128 - 120) / 6
+        #else
+        return (UIScreen.main.bounds.width - 32 - 24) / 3
+        #endif
     }
     var body: some View {
         VStack(alignment: .center, spacing: homeStyle ? 5 : 6) {
@@ -55,7 +60,7 @@ struct PosterCard: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: 10))
             Text(vod.vodName)
-                .font(.system(size: homeStyle ? 14 : 14.5))
+                .font(.system(size: MBPlatform.isTV ? 21 : (homeStyle ? 14 : 14.5)))
                 .foregroundColor(.black)
                 .multilineTextAlignment(.center)
                 .lineLimit(1)
@@ -63,7 +68,8 @@ struct PosterCard: View {
             let sub = [vod.vodYear, vod.typeName].filter { !$0.isEmpty }.joined(separator: " · ")
             if showSubtitle, !sub.isEmpty {
                 Text(sub)
-                    .font(.caption).foregroundColor(.gray)
+                    .font(MBPlatform.isTV ? .system(size: 17) : .caption)
+                    .foregroundColor(.gray)
                     .multilineTextAlignment(.center)
                     .lineLimit(1)
                     .frame(width: width)
@@ -80,7 +86,7 @@ struct RatingBadge: View {
     var compact: Bool = false
     var body: some View {
         Text("评分:\(text)")
-            .font(.system(size: compact ? 10 : 11, weight: .bold))
+            .font(.system(size: MBPlatform.isTV ? 16 : (compact ? 10 : 11), weight: .bold))
             .foregroundColor(.white)
             .padding(.horizontal, compact ? 5 : 6).padding(.vertical, compact ? 2.5 : 3)
             .background(Color.miraOrange, in: RoundedRectangle(cornerRadius: 5))
@@ -204,6 +210,8 @@ struct PlayerScreen: View {
     @State private var lastNowPlayingAt: Double = -999
     /// 容器环境拒绝系统旋转时的兜底：整页旋转 90° 显示横屏
     @State private var fallbackRotate = false
+    /// tvOS 初始焦点落播放/暂停键，遥控器进来就能操作
+    @FocusState private var playButtonFocused: Bool
 
     private var base: [(label: String, url: String)] { episodeCandidates ?? item.candidates }
     private var all: [(label: String, url: String)] { base + extra }
@@ -283,7 +291,7 @@ struct PlayerScreen: View {
             // 手势层：单击/双击/长按倍速/滑动音量亮度进度（按播放控制设置）
             Color.clear.contentShape(Rectangle())
                 .gesture(playerGesture)
-                .allowsHitTesting(!locked)
+                .allowsHitTesting(!locked && !MBPlatform.isTV)
             if DanmakuSettings.enabled, !item.isLive, !danmaku.isEmpty {
                 DanmakuOverlay(comments: danmaku, current: current)
             }
@@ -326,13 +334,18 @@ struct PlayerScreen: View {
                                 .frame(width: 40, height: 40)
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.plain).mbFocus()
                     }
                     Spacer()
                 }
                 .padding(.horizontal, 22).padding(.top, 34)
             } else if showControls { controls }
         }
+        .mbPlayerRemote(onPlayPause: { togglePlay() },
+                        onExit: {
+                            if locked { locked = false; showControls = true }
+                            else { onClose() }
+                        })
         .onAppear {
             episodeName = item.episodeName
             PlayerSettings.applySubtitleStyle()
@@ -340,7 +353,14 @@ struct PlayerScreen: View {
             updateNowPlaying()
             scheduleHide()
             reloadDanmaku(episode: item.episodeName)
+            #if !os(tvOS)
             UIDevice.current.isBatteryMonitoringEnabled = true
+            #endif
+            if MBPlatform.isTV {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    playButtonFocused = true
+                }
+            }
             refreshStatusBar()
             setupRemoteCommands()
             loadArtwork()
@@ -392,8 +412,8 @@ struct PlayerScreen: View {
     private var controls: some View {
         GeometryReader { geo in
         let narrow = geo.size.width < 560
-        let iconSpacing: CGFloat = narrow ? 2 : 22
-        let pad: CGFloat = narrow ? 10 : 22
+        let iconSpacing: CGFloat = narrow ? 2 : (MBPlatform.isTV ? 34 : 22)
+        let pad: CGFloat = narrow ? 10 : (MBPlatform.isTV ? 64 : 22)
         VStack(spacing: 0) {
             // 顶行状态：时间 网速 文件名（截断） 电量
             HStack(spacing: 10) {
@@ -403,11 +423,13 @@ struct PlayerScreen: View {
                     .lineLimit(1).truncationMode(.middle)
                     .layoutPriority(-1)
                 Spacer(minLength: 4)
-                Text(batteryText)
-                Image(systemName: "battery.75percent")
-                    .foregroundColor(.green)
+                if !MBPlatform.isTV {
+                    Text(batteryText)
+                    Image(systemName: "battery.75percent")
+                        .foregroundColor(.green)
+                }
             }
-            .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+            .font(.system(size: MBPlatform.isTV ? 19 : 11.5, weight: .medium).monospacedDigit())
             .foregroundColor(.white)
             .shadow(color: .black.opacity(0.55), radius: 3)
             .padding(.horizontal, pad + 4).padding(.top, 10)
@@ -417,7 +439,9 @@ struct PlayerScreen: View {
                 HStack(spacing: iconSpacing) {
                     ctrlIcon("xmark") { wantsLandscape = false; fallbackRotate = false; setOrientation(.portrait); onClose() }
                     ctrlIcon("airplayvideo") { showCast = true }
-                    ctrlIcon("arrow.triangle.2.circlepath") { toggleOrientation() }
+                    if !MBPlatform.isTV {
+                        ctrlIcon("arrow.triangle.2.circlepath") { toggleOrientation() }
+                    }
                     ctrlIcon("pip.enter") {
                         coordinator.playerLayer?.isPipActive = true
                         scheduleHide()
@@ -448,7 +472,7 @@ struct PlayerScreen: View {
                             .frame(width: 40, height: 40)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).mbFocus()
                     Menu {
                         ForEach([Float(0.75), 1.0, 1.25, 1.5, 2.0], id: \.self) { r in
                             Button {
@@ -467,6 +491,7 @@ struct PlayerScreen: View {
                             .frame(width: 40, height: 40)
                             .contentShape(Rectangle())
                     }
+                    .mbFocus()
                     ctrlIcon("lock.open") {
                         locked = true
                         showControls = false
@@ -500,7 +525,7 @@ struct PlayerScreen: View {
                         .frame(width: 36, height: 36)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plain).mbFocus()
             }
             .padding(.horizontal, pad + 4)
 
@@ -510,10 +535,11 @@ struct PlayerScreen: View {
                     Text(Self.fmt(scrubbing ? scrubValue : current))
                         .frame(width: 52, alignment: .leading)
                     progressBar
+                        .mbSeekFocus { seekBy($0) }
                     Text(Self.fmt(total))
                         .frame(width: 52, alignment: .trailing)
                 }
-                .font(.system(size: 12).monospacedDigit())
+                .font(.system(size: MBPlatform.isTV ? 20 : 12).monospacedDigit())
                 .foregroundColor(.white)
                 .padding(.horizontal, pad + 4).padding(.top, 2)
             }
@@ -522,14 +548,22 @@ struct PlayerScreen: View {
             HStack(spacing: 0) {
                 Button { togglePlay() } label: {
                     Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 21, weight: .semibold))
+                        .font(.system(size: MBPlatform.isTV ? 34 : 21, weight: .semibold))
                         .foregroundColor(.white)
-                        .frame(width: 40, height: 40)
+                        .frame(width: MBPlatform.isTV ? 64 : 40,
+                               height: MBPlatform.isTV ? 64 : 40)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                // 不叠 mbFocus 的 FocusState（与初始焦点绑定冲突），
+                // 焦点放大直接读 playButtonFocused；iOS 该状态恒 false
+                .focused($playButtonFocused)
+                .scaleEffect(playButtonFocused ? 1.18 : 1)
+                .shadow(color: .black.opacity(playButtonFocused ? 0.4 : 0),
+                        radius: playButtonFocused ? 16 : 0)
+                .animation(.easeInOut(duration: 0.18), value: playButtonFocused)
                 Spacer()
-                HStack(spacing: narrow ? 16 : 30) {
+                HStack(spacing: narrow ? 16 : (MBPlatform.isTV ? 48 : 30)) {
                     // 原画 = 线路/画质选择（当前线路打勾）
                     Menu {
                         ForEach(Array(all.enumerated()), id: \.offset) { i, cand in
@@ -539,6 +573,7 @@ struct PlayerScreen: View {
                             }
                         }
                     } label: { ctrlText("原画") }
+                    .mbFocus()
                     Menu {
                         Button {
                             kernelOverride = nil
@@ -567,10 +602,11 @@ struct PlayerScreen: View {
                             Label("片头片尾设置", systemImage: "forward.end")
                         }
                     } label: { ctrlText("播放器") }
+                    .mbFocus()
                     Button { showSubtitle = true } label: { ctrlText("字幕") }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.plain).mbFocus()
                     Button { loadAudioTracks(); showAudio = true } label: { ctrlText("音轨") }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.plain).mbFocus()
                 }
             }
             .padding(.horizontal, pad).padding(.bottom, 12)
@@ -629,19 +665,20 @@ struct PlayerScreen: View {
     private func ctrlIcon(_ name: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: name)
-                .font(.system(size: 20, weight: .medium))
+                .font(.system(size: MBPlatform.isTV ? 30 : 20, weight: .medium))
                 .foregroundColor(.white)
-                .frame(width: 40, height: 40)
+                .frame(width: MBPlatform.isTV ? 60 : 40,
+                       height: MBPlatform.isTV ? 60 : 40)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plain).mbFocus()
     }
 
     private func ctrlText(_ s: String) -> some View {
         Text(s)
-            .font(.system(size: 15, weight: .medium))
+            .font(.system(size: MBPlatform.isTV ? 24 : 15, weight: .medium))
             .foregroundColor(.white)
-            .frame(height: 40)
+            .frame(height: MBPlatform.isTV ? 60 : 40)
             .contentShape(Rectangle())
     }
 
@@ -666,9 +703,9 @@ struct PlayerScreen: View {
                 LabeledContent("时长", value: Self.fmt(total))
                 LabeledContent("地址", value: all[safe: index]?.url ?? "-")
             }
-            .navigationTitle("播放信息").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("播放信息").mbInlineTitle()
         }
-        .presentationDetents([.medium])
+        .mbDetents([.medium])
     }
 
     /// 音轨：KSPlayer tracks(mediaType:.audio) 真列表。
@@ -725,9 +762,9 @@ struct PlayerScreen: View {
                     }
                 }
             }
-            .navigationTitle("音轨").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("音轨").mbInlineTitle()
         }
-        .presentationDetents([.medium])
+        .mbDetents([.medium])
     }
     private var episodeSheet: some View {
         NavigationStack {
@@ -751,15 +788,15 @@ struct PlayerScreen: View {
                                         in: RoundedRectangle(cornerRadius: 10))
                             .foregroundColor(ep.name == episodeName ? .black : .white)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.plain).mbFocus()
                     }
                 }
                 .padding()
             }
             .background(Color.black)
-            .navigationTitle("选集").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("选集").mbInlineTitle()
         }
-        .presentationDetents([.medium, .large])
+        .mbDetents([.medium, .large])
     }
 
     private var lineSheet: some View {
@@ -777,10 +814,10 @@ struct PlayerScreen: View {
                 }
                 .listRowBackground(Color.white.opacity(0.08))
             }
-            .scrollContentBackground(.hidden).background(Color.black)
-            .navigationTitle("换线路").navigationBarTitleDisplayMode(.inline)
+            .mbScrollContentHidden().background(Color.black)
+            .navigationTitle("换线路").mbInlineTitle()
         }
-        .presentationDetents([.medium])
+        .mbDetents([.medium])
     }
 
     // MARK: - 状态栏/字幕/片头片尾
@@ -789,8 +826,12 @@ struct PlayerScreen: View {
         let f = DateFormatter()
         f.dateFormat = "HH:mm"
         clockText = f.string(from: Date())
+        #if os(tvOS)
+        batteryText = "" // Apple TV 无电池
+        #else
         let level = UIDevice.current.batteryLevel
         batteryText = level >= 0 ? "\(Int(level * 100))%" : "--"
+        #endif
     }
 
     /// 网速实测：对当前线路发 64KB Range 请求计时（委托收到即取消，
@@ -916,6 +957,8 @@ struct PlayerScreen: View {
     }
 
     private func scheduleHide() {
+        // tvOS 控制层不自动隐藏：隐藏会丢遥控器焦点，Menu 键退出播放
+        if MBPlatform.isTV { showControls = true; return }
         hideTask?.cancel()
         hideTask = Task {
             try? await Task.sleep(nanoseconds: 4_000_000_000)
@@ -1010,7 +1053,7 @@ struct PlayerScreen: View {
             .onChanged { v in
                 if dragStart == nil {
                     dragStart = (Date(), v.startLocation, current,
-                                 UIScreen.main.brightness,
+                                 Self.currentBrightness,
                                  coordinator.playerLayer?.player.playbackVolume ?? 0.5)
                     slideMode = nil
                 }
@@ -1040,7 +1083,9 @@ struct PlayerScreen: View {
                     requestThumb(at: slideTarget)
                 case "brightness":
                     let b = min(max(start.brightness - dy / 350, 0.05), 1)
+                    #if !os(tvOS)
                     UIScreen.main.brightness = b
+                    #endif
                     showFeedback(icon: "sun.max.fill", text: "亮度 \(Int(b * 100))%",
                                  value: Double(b))
                 case "volume":
@@ -1145,6 +1190,7 @@ struct PlayerScreen: View {
     }
 
     private func applyOrientationSetting() {
+        if MBPlatform.isTV { return } // Apple TV 恒横屏
         // 点击播放直接横屏全屏（孟伟定，MiraPlay 同款）。
         // AppDelegate 方向锁 + requestGeometryUpdate 双管；容器环境
         // 拒绝系统旋转时，0.7 秒后仍竖屏则整页旋转兜底。
@@ -1154,6 +1200,7 @@ struct PlayerScreen: View {
     }
 
     private func scheduleFallbackRotate() {
+        if MBPlatform.isTV { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
             guard wantsLandscape else { return }
             let b = UIScreen.main.bounds
@@ -1303,7 +1350,7 @@ struct PlayerScreen: View {
                             .background(Color.black.opacity(0.68), in: Capsule())
                             .overlay(Capsule().stroke(Color.white.opacity(0.5), lineWidth: 1))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).mbFocus()
                 }
                 .padding(.trailing, 26).padding(.bottom, 118)
             }
@@ -1339,7 +1386,7 @@ struct PlayerScreen: View {
                                 .padding(.horizontal, 14).padding(.vertical, 7)
                                 .background(Color.white.opacity(0.22), in: Capsule())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.plain).mbFocus()
                     }
                     .padding(14)
                     .frame(maxWidth: 240, alignment: .leading)
@@ -1447,6 +1494,7 @@ struct PlayerScreen: View {
     }
 
     private func toggleOrientation() {
+        if MBPlatform.isTV { return }
         wantsLandscape.toggle()
         if wantsLandscape {
             setOrientation(.landscape)
@@ -1458,6 +1506,7 @@ struct PlayerScreen: View {
         scheduleHide()
     }
 
+    #if !os(tvOS)
     private func setOrientation(_ mask: UIInterfaceOrientationMask) {
         // 先改方向锁，再请求几何更新；root 与已呈现 VC 都通知刷新
         AppDelegate.orientationLock = mask
@@ -1475,12 +1524,25 @@ struct PlayerScreen: View {
         }
     }
 
+    #else
+    private func setOrientation(_ mask: MBOrientationMask) {} // tvOS 恒横屏，方向锁无操作
+    #endif
+
     static func fmt(_ t: Double) -> String {
         guard t.isFinite, t >= 0 else { return "00:00" }
         let s = Int(t)
         return s >= 3600
             ? String(format: "%d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60)
             : String(format: "%02d:%02d", s / 60, s % 60)
+    }
+
+    /// 当前屏幕亮度（tvOS 无亮度 API，恒 0.5；手势层 tvOS 已禁用）
+    static var currentBrightness: CGFloat {
+        #if os(tvOS)
+        return 0.5
+        #else
+        return UIScreen.main.brightness
+        #endif
     }
 
     static func rateText(_ r: Float) -> String {
@@ -1693,7 +1755,7 @@ struct DetailView: View {
             }
         }
         .ignoresSafeArea(edges: .top)
-        .navigationBarTitleDisplayMode(.inline)
+        .mbInlineTitle()
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .fullScreenCover(item: $playing) { item in
@@ -1882,21 +1944,21 @@ struct DetailView: View {
     }
 
     private func content(_ vod: Vod) -> some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: MBPlatform.isTV ? 36 : 20) {
             hero(vod)
             // 简介：源站优先，空了用 TMDB overview
             let synopsis = vod.cleanContent.isEmpty ? meta.overview : vod.cleanContent
             if !synopsis.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("简介").font(.system(size: 17, weight: .semibold)).foregroundColor(.white)
+                    Text("简介").font(.system(size: MBPlatform.isTV ? 28 : 17, weight: .semibold)).foregroundColor(.white)
                     Text(synopsis)
-                        .font(.system(size: 13)).foregroundColor(.white.opacity(0.88))
+                        .font(.system(size: MBPlatform.isTV ? 21 : 13)).foregroundColor(.white.opacity(0.88))
                         .lineSpacing(5)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 20)
+                .padding(.horizontal, MBPlatform.isTV ? 64 : 20)
             }
             episodeSection(vod)
             castRow(vod)
@@ -1927,9 +1989,10 @@ struct DetailView: View {
                             Image(systemName: "chevron.down")
                                 .font(.system(size: 11, weight: .bold))
                         }
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.system(size: MBPlatform.isTV ? 27 : 17, weight: .semibold))
                         .foregroundColor(.white)
                     }
+                    .mbFocus()
                     Spacer()
                     Button { showSearch = true } label: {
                         Image(systemName: "magnifyingglass")
@@ -1949,9 +2012,9 @@ struct DetailView: View {
                         Text("更多").font(.system(size: 14))
                     }
                 }
-                .font(.system(size: 15))
+                .font(.system(size: MBPlatform.isTV ? 24 : 15))
                 .foregroundColor(.white.opacity(0.9))
-                .padding(.horizontal, 20)
+                .padding(.horizontal, MBPlatform.isTV ? 64 : 20)
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(alignment: .top, spacing: 12) {
@@ -1964,7 +2027,7 @@ struct DetailView: View {
                                         RemoteImage(
                                             urlString: meta.episodeStills[epIndex] ?? displayPic,
                                             placeholderIcon: false)
-                                            .frame(width: 196, height: 110)
+                                            .frame(width: MBPlatform.isTV ? 330 : 196, height: MBPlatform.isTV ? 186 : 110)
                                             .clipped()
                                         Image(systemName: "play.circle.fill")
                                             .font(.system(size: 24))
@@ -1974,20 +2037,22 @@ struct DetailView: View {
                                     }
                                     .clipShape(RoundedRectangle(cornerRadius: 10))
                                     Text(ep.name)
-                                        .font(.system(size: 12))
+                                        .font(.system(size: MBPlatform.isTV ? 19 : 12))
                                         .foregroundColor(.white.opacity(0.92))
                                         .lineLimit(2)
                                         .multilineTextAlignment(.leading)
-                                        .frame(width: 196, alignment: .leading)
+                                        .frame(width: MBPlatform.isTV ? 330 : 196, alignment: .leading)
                                 }
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.plain).mbFocus()
                             .disabled(resolving)
                         }
                     }
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, MBPlatform.isTV ? 64 : 20)
+                    .padding(.vertical, MBPlatform.isTV ? 14 : 0)
                 }
             }
+            .mbFocusSection()
         } else {
             VStack(spacing: 10) {
                 Text("暂无可播线路").font(.system(size: 15, weight: .medium))
@@ -2028,8 +2093,8 @@ struct DetailView: View {
     private var similarRow: some View {
         if !meta.similar.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
-                Text("类似作品").font(.system(size: 17, weight: .semibold)).foregroundColor(.white)
-                    .padding(.horizontal, 20)
+                Text("类似作品").font(.system(size: MBPlatform.isTV ? 28 : 17, weight: .semibold)).foregroundColor(.white)
+                    .padding(.horizontal, MBPlatform.isTV ? 64 : 20)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(alignment: .top, spacing: 12) {
                         ForEach(meta.similar) { item in
@@ -2040,7 +2105,7 @@ struct DetailView: View {
                                     ZStack(alignment: .topLeading) {
                                         RemoteImage(urlString: item.poster,
                                                     placeholderIcon: false)
-                                            .frame(width: 108, height: 153)
+                                            .frame(width: MBPlatform.isTV ? 185 : 108, height: MBPlatform.isTV ? 262 : 153)
                                             .clipped()
                                         if item.rating > 0 {
                                             Text(String(format: "%.1f", item.rating))
@@ -2054,17 +2119,17 @@ struct DetailView: View {
                                     }
                                     .clipShape(RoundedRectangle(cornerRadius: 10))
                                     Text(item.title)
-                                        .font(.system(size: 12, weight: .medium))
+                                        .font(.system(size: MBPlatform.isTV ? 19 : 12, weight: .medium))
                                         .foregroundColor(.white)
                                         .lineLimit(1)
-                                        .frame(width: 108, alignment: .leading)
+                                        .frame(width: MBPlatform.isTV ? 185 : 108, alignment: .leading)
                                     if !item.year.isEmpty {
                                         Text(item.year)
                                             .font(.caption).foregroundColor(.white.opacity(0.6))
                                     }
                                 }
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.plain).mbFocus()
                         }
                     }
                     .padding(.horizontal, 20)
@@ -2124,14 +2189,14 @@ struct DetailView: View {
                         .frame(maxWidth: 240, maxHeight: 72)
                 }
                 Text(displayName)
-                    .font(.system(size: 25, weight: .bold))
+                    .font(.system(size: MBPlatform.isTV ? 44 : 25, weight: .bold))
                     .foregroundColor(.white)
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
                 let line = metaLine(vod)
                 if !line.isEmpty {
                     Text(line)
-                        .font(.system(size: 13))
+                        .font(.system(size: MBPlatform.isTV ? 21 : 13))
                         .foregroundColor(.white.opacity(0.85))
                         .multilineTextAlignment(.center)
                         .lineLimit(2)
@@ -2148,7 +2213,7 @@ struct DetailView: View {
                         VStack(spacing: 2) {
                             HStack(spacing: 8) {
                                 Image(systemName: "play.fill")
-                                Text("播放").font(.system(size: 16, weight: .semibold))
+                                Text("播放").font(.system(size: MBPlatform.isTV ? 26 : 16, weight: .semibold))
                             }
                             // 文件名副行：首集名（线路名在前，有则显示）
                             Text(first.line.name.isEmpty
@@ -2163,9 +2228,9 @@ struct DetailView: View {
                         .padding(.vertical, 12)
                         .background(Color.white, in: Capsule())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).mbFocus()
                     .disabled(resolving)
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, MBPlatform.isTV ? 460 : 20)
                     .padding(.top, 6)
                 }
                 iconRow(vod)
@@ -2180,20 +2245,20 @@ struct DetailView: View {
 
     /// 搜索 / 收藏 / 更多 图标行（图标 + 小字标签）
     private func iconRow(_ vod: Vod) -> some View {
-        HStack(spacing: 44) {
+        HStack(spacing: MBPlatform.isTV ? 80 : 44) {
             Button {
                 showSearch = true
             } label: {
                 iconLabel(icon: "magnifyingglass", title: "搜索")
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plain).mbFocus()
             Button {
                 store.toggleFavorite(vod.saved(site: effectiveSite))
             } label: {
                 iconLabel(icon: store.isFavorite(vod.saved(site: effectiveSite)) ? "heart.fill" : "heart",
                           title: store.isFavorite(vod.saved(site: effectiveSite)) ? "已收藏" : "收藏")
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plain).mbFocus()
             Menu {
                 Button {
                     scrapeOn.toggle()
@@ -2210,6 +2275,7 @@ struct DetailView: View {
                 Button { showDownload = true } label: {
                     Label("下载剧集", systemImage: "arrow.down.circle")
                 }
+                #if !os(tvOS)
                 Divider()
                 Button {
                     UIPasteboard.general.string = displayName
@@ -2219,19 +2285,22 @@ struct DetailView: View {
                 ShareLink(item: displayName) {
                     Label("分享片名", systemImage: "square.and.arrow.up")
                 }
+                #endif
             } label: {
                 iconLabel(icon: "ellipsis", title: "更多")
             }
+            .mbFocus()
         }
         .foregroundColor(.white)
     }
 
     private func iconLabel(icon: String, title: String) -> some View {
         VStack(spacing: 5) {
-            Image(systemName: icon).font(.system(size: 19, weight: .semibold))
-            Text(title).font(.system(size: 11))
+            Image(systemName: icon)
+                .font(.system(size: MBPlatform.isTV ? 30 : 19, weight: .semibold))
+            Text(title).font(.system(size: MBPlatform.isTV ? 18 : 11))
         }
-        .frame(width: 56)
+        .frame(width: MBPlatform.isTV ? 92 : 56)
     }
 
     /// 演职人员横滑（MiraPlay 同款布局）：方形圆角大头像 88×88、
@@ -2262,8 +2331,8 @@ struct DetailView: View {
     private func castRow(_ vod: Vod) -> some View {
         let people = mergedCastPeople(vod)
         VStack(alignment: .leading, spacing: 12) {
-            Text("演职人员").font(.system(size: 17, weight: .semibold)).foregroundColor(.white)
-                .padding(.horizontal, 16)
+            Text("演职人员").font(.system(size: MBPlatform.isTV ? 28 : 17, weight: .semibold)).foregroundColor(.white)
+                .padding(.horizontal, MBPlatform.isTV ? 64 : 16)
             if !people.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(alignment: .top, spacing: 12) {
@@ -2321,20 +2390,20 @@ struct DetailView: View {
                                         avatar: avatar, character: character)
         } label: {
             VStack(alignment: .center, spacing: 6) {
-                PersonAvatar(name: name, avatar: avatar, size: 72)
+                PersonAvatar(name: name, avatar: avatar, size: MBPlatform.isTV ? 116 : 72)
                 Text(name)
-                    .font(.system(size: 12, weight: .medium)).foregroundColor(.white)
+                    .font(.system(size: MBPlatform.isTV ? 19 : 12, weight: .medium)).foregroundColor(.white)
                     .lineLimit(1)
-                    .frame(width: 80)
+                    .frame(width: MBPlatform.isTV ? 128 : 80)
                 Text(character.isEmpty ? role : character)
-                    .font(.system(size: 11)).foregroundColor(.white.opacity(0.6))
+                    .font(.system(size: MBPlatform.isTV ? 17 : 11)).foregroundColor(.white.opacity(0.6))
                     .lineLimit(1)
-                    .frame(width: 80)
+                    .frame(width: MBPlatform.isTV ? 128 : 80)
             }
-            .frame(width: 80)
+            .frame(width: MBPlatform.isTV ? 128 : 80)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plain).mbFocus()
     }
 
     // MARK: - 播放
@@ -2455,7 +2524,7 @@ struct MetaMatchSheet: View {
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
                     TextField("片名", text: $keyword)
-                        .textFieldStyle(.roundedBorder)
+                        .mbRoundedBorderField()
                         .submitLabel(.search)
                         .onSubmit { Task { await search() } }
                     Button {
@@ -2467,7 +2536,7 @@ struct MetaMatchSheet: View {
                             .padding(.horizontal, 16).padding(.vertical, 9)
                             .background(Color.blue, in: RoundedRectangle(cornerRadius: 9))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).mbFocus()
                 }
                 .padding(.horizontal, 16).padding(.vertical, 12)
                 if searching {
@@ -2508,15 +2577,15 @@ struct MetaMatchSheet: View {
                                 Spacer()
                             }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.plain).mbFocus()
                     }
                     .listStyle(.plain)
                 }
             }
             .navigationTitle("匹配元信息")
-            .navigationBarTitleDisplayMode(.inline)
+            .mbInlineTitle()
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .mbTopTrailing) {
                     Button { dismiss() } label: { Image(systemName: "xmark.circle.fill") }
                         .foregroundColor(.gray)
                 }
@@ -2526,7 +2595,7 @@ struct MetaMatchSheet: View {
                 await search()
             }
         }
-        .presentationDetents([.large])
+        .mbDetents([.large])
     }
 
     private func search() async {
@@ -2555,8 +2624,8 @@ struct EpisodeGridSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12),
-                                    GridItem(.flexible(), spacing: 12)],
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16),
+                                         count: MBPlatform.isTV ? 4 : 2),
                           spacing: 16) {
                     ForEach(ordered, id: \.offset) { epIndex, ep in
                         Button { onPick(ep, epIndex) } label: {
@@ -2564,7 +2633,7 @@ struct EpisodeGridSheet: View {
                                 ZStack(alignment: .bottomLeading) {
                                     RemoteImage(urlString: stills[epIndex] ?? fallbackPic,
                                                 placeholderIcon: false)
-                                        .frame(height: 96)
+                                        .frame(height: MBPlatform.isTV ? 180 : 96)
                                         .clipped()
                                     Image(systemName: "play.circle.fill")
                                         .font(.system(size: 22))
@@ -2580,26 +2649,26 @@ struct EpisodeGridSheet: View {
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.plain).mbFocus()
                     }
                 }
                 .padding(16)
             }
             .background(Color.black)
             .navigationTitle(lineName.isEmpty ? "剧集列表" : lineName)
-            .navigationBarTitleDisplayMode(.inline)
+            .mbInlineTitle()
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .mbTopLeading) {
                     Button(reversed ? "倒序" : "正序") { reversed.toggle() }
                         .font(.system(size: 13))
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .mbTopTrailing) {
                     Button { dismiss() } label: { Image(systemName: "xmark.circle.fill") }
                         .foregroundColor(.gray)
                 }
             }
         }
-        .presentationDetents([.large])
+        .mbDetents([.large])
     }
 }
 
@@ -2635,23 +2704,27 @@ struct DownloadSheet: View {
                         Text("暂无可下载剧集").font(.system(size: 13)).foregroundColor(.gray)
                     }
                 } footer: {
-                    Text("直链 mp4/mov 下载到本机；m3u8 分片流暂不支持整集下载。")
+                    Text(MBPlatform.isTV ? "Apple TV 版暂不支持下载剧集。" : "直链 mp4/mov 下载到本机；m3u8 分片流暂不支持整集下载。")
                         .font(.system(size: 11))
                 }
             }
             .navigationTitle("下载剧集")
-            .navigationBarTitleDisplayMode(.inline)
+            .mbInlineTitle()
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .mbTopTrailing) {
                     Button { dismiss() } label: { Image(systemName: "xmark.circle.fill") }
                         .foregroundColor(.gray)
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .mbDetents([.medium, .large])
     }
 
     private func download(_ ep: Episode) async {
+        if MBPlatform.isTV {
+            states[ep.id] = "Apple TV 版暂不支持下载"
+            return
+        }
         states[ep.id] = "解析中…"
         do {
             var url = ep.url
@@ -2733,23 +2806,28 @@ struct SubtitleSheet: View {
                         Text("字体大小")
                         Spacer()
                         Text("\(Int(subFontSize))").monospacedDigit()
-                        Stepper("", value: $subFontSize, in: 10...28, step: 1).labelsHidden()
+                        MBStepper(value: $subFontSize, range: 10...28, step: 1)
                     }
                     HStack {
                         Text("底部距离")
                         Spacer()
                         Text("\(Int(subBottom))").monospacedDigit()
-                        Stepper("", value: $subBottom, in: 0...80, step: 2).labelsHidden()
+                        MBStepper(value: $subBottom, range: 0...80, step: 2)
                     }
                 } footer: {
                     Text("内嵌字幕轨由 KSPlayer 渲染；导入的 srt/vtt 由本机解析显示。")
                         .font(.system(size: 11))
                 }
                 Section("导入字幕") {
-                    Button {
-                        showImporter = true
-                    } label: {
-                        Label("从文件导入 srt / vtt", systemImage: "doc.badge.plus")
+                    if MBPlatform.isTV {
+                        Text("Apple TV 版暂不支持文件导入字幕（内嵌字幕轨照常）")
+                            .font(.system(size: 13)).foregroundColor(.gray)
+                    } else {
+                        Button {
+                            showImporter = true
+                        } label: {
+                            Label("从文件导入 srt / vtt", systemImage: "doc.badge.plus")
+                        }
                     }
                     if !message.isEmpty {
                         Text(message).font(.system(size: 12)).foregroundColor(.gray)
@@ -2757,10 +2835,16 @@ struct SubtitleSheet: View {
                 }
                 Section("搜索字幕") {
                     HStack {
-                        TextField("片名", text: $keyword).textFieldStyle(.roundedBorder)
+                        TextField("片名", text: $keyword).mbRoundedBorderField()
                         if let url = searchURL {
+                            #if os(tvOS)
+                            Text(url.absoluteString)
+                                .font(.system(size: 13)).foregroundColor(.gray)
+                                .lineLimit(1).truncationMode(.middle)
+                            #else
                             Link("搜索", destination: url)
                                 .font(.system(size: 14, weight: .semibold))
+                            #endif
                         }
                     }
                     Text("打开字幕站搜索页，下载 srt 后用上方导入。")
@@ -2768,15 +2852,16 @@ struct SubtitleSheet: View {
                 }
             }
             .navigationTitle("字幕")
-            .navigationBarTitleDisplayMode(.inline)
+            .mbInlineTitle()
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .mbTopTrailing) {
                     Button { dismiss() } label: { Image(systemName: "xmark.circle.fill") }
                         .foregroundColor(.gray)
                 }
             }
             .onChange(of: subFontSize) { _ in PlayerSettings.applySubtitleStyle() }
             .onChange(of: subBottom) { _ in PlayerSettings.applySubtitleStyle() }
+            #if !os(tvOS)
             .fileImporter(isPresented: $showImporter,
                           allowedContentTypes: [.plainText, .data]) { result in
                 switch result {
@@ -2798,8 +2883,9 @@ struct SubtitleSheet: View {
                     message = "导入失败：\(error.localizedDescription)"
                 }
             }
+            #endif
         }
-        .presentationDetents([.medium, .large])
+        .mbDetents([.medium, .large])
     }
 
     private var searchURL: URL? {
@@ -2855,25 +2941,25 @@ struct SkipSettingSheet: View {
                     Text("跳过片头")
                     Spacer()
                     Text("\(Int(skipIntro))秒").monospacedDigit()
-                    Stepper("", value: $skipIntro, in: 0...300, step: 5).labelsHidden()
+                    MBStepper(value: $skipIntro, range: 0...300, step: 5)
                 }
                 HStack {
                     Text("跳过片尾")
                     Spacer()
                     Text("\(Int(skipOutro))秒").monospacedDigit()
-                    Stepper("", value: $skipOutro, in: 0...300, step: 5).labelsHidden()
+                    MBStepper(value: $skipOutro, range: 0...300, step: 5)
                 }
             }
             .navigationTitle("片头片尾")
-            .navigationBarTitleDisplayMode(.inline)
+            .mbInlineTitle()
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .mbTopTrailing) {
                     Button { dismiss() } label: { Image(systemName: "xmark.circle.fill") }
                         .foregroundColor(.gray)
                 }
             }
         }
-        .presentationDetents([.medium])
+        .mbDetents([.medium])
     }
 }
 
@@ -2942,14 +3028,14 @@ struct PersonSheet: View {
                         .padding(.horizontal, 22).padding(.vertical, 12)
                         .background(Color.miraBlue, in: Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plain).mbFocus()
                 .padding(.top, 8)
                 Spacer()
             }
             .frame(maxWidth: .infinity)
-            .navigationTitle("人物").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("人物").mbInlineTitle()
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .mbTopTrailing) {
                     Button("关闭") { dismiss() }
                 }
             }
@@ -2957,6 +3043,6 @@ struct PersonSheet: View {
                 SearchView(initialKeyword: person.name)
             }
         }
-        .presentationDetents([.medium, .large])
+        .mbDetents([.medium, .large])
     }
 }

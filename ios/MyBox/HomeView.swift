@@ -38,7 +38,9 @@ struct HomeView: View {
                 } else if store.currentSite == nil {
                     VStack(spacing: 12) {
                         if store.loadingConfig { ProgressView() }
-                        Text(store.configError ?? "当前源里没有 iOS 可用的站点（采集站/猫爪站），到「设置」里换个源试试")
+                        Text(store.configError ?? (MBPlatform.isTV
+                            ? "当前源里没有 Apple TV 可用的站点（采集站），到「设置」里换个源试试；猫爪站 TV 版暂不支持"
+                            : "当前源里没有 iOS 可用的站点（采集站/猫爪站），到「设置」里换个源试试"))
                             .foregroundColor(.gray).multilineTextAlignment(.center)
                     }
                     .padding()
@@ -88,14 +90,14 @@ struct HomeView: View {
     private var content: some View {
         ZStack(alignment: .top) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    Color.clear.frame(height: topInset + 48)
+                VStack(alignment: .leading, spacing: MBPlatform.isTV ? 40 : 24) {
+                    Color.clear.frame(height: topInset + (MBPlatform.isTV ? 72 : 48))
                     if let error {
                         Text(error).foregroundColor(.red).padding(.horizontal, 16)
                     }
                     if selectedType == nil {
                         if rows.isEmpty && !loading && vods.isEmpty {
-                            Text("暂无内容，下拉刷新或换站试试")
+                            Text(MBPlatform.isTV ? "暂无内容，换站试试" : "暂无内容，下拉刷新或换站试试")
                                 .font(.subheadline).foregroundColor(.gray)
                                 .frame(maxWidth: .infinity).padding(.top, 60)
                         }
@@ -116,7 +118,7 @@ struct HomeView: View {
                 }
                 .frame(width: UIScreen.main.bounds.width)
             }
-            .refreshable { await reload() }
+            .mbRefreshable { await reload() }
             topBar
                 .padding(.top, topInset)
         }
@@ -136,12 +138,12 @@ struct HomeView: View {
                 }
                 .foregroundColor(.miraBlue)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plain).mbFocus()
             Text(categories.first(where: { $0.typeId == selectedType })?.typeName ?? "分类")
-                .font(.system(size: 18, weight: .bold)).foregroundColor(.black)
+                .font(.system(size: MBPlatform.isTV ? 30 : 18, weight: .bold)).foregroundColor(.black)
             Spacer()
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, MBPlatform.isTV ? 64 : 16)
     }
 
     // MARK: - 顶部悬浮胶囊
@@ -160,16 +162,16 @@ struct HomeView: View {
                         Capsule().stroke(Color.miraBlue, lineWidth: 1.8).frame(width: 16, height: 6.5)
                     }
                     Text(siteDisplayName)
-                        .font(.system(size: 17, weight: .medium))
+                        .font(.system(size: MBPlatform.isTV ? 25 : 17, weight: .medium))
                         .lineLimit(1)
                 }
                 .foregroundColor(.black)
-                .padding(.horizontal, 13).frame(height: 40)
+                .padding(.horizontal, MBPlatform.isTV ? 22 : 13).frame(height: MBPlatform.isTV ? 58 : 40)
                 .background(.ultraThinMaterial, in: Capsule())
                 .overlay(Capsule().stroke(Color.black.opacity(0.08), lineWidth: 0.5))
                 .shadow(color: .black.opacity(0.08), radius: 10, y: 2)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plain).mbFocus()
 
             Spacer()
 
@@ -178,28 +180,29 @@ struct HomeView: View {
                     showPush = true
                 } label: {
                     Image(systemName: "paperplane")
-                        .font(.system(size: 22, weight: .regular))
+                        .font(.system(size: MBPlatform.isTV ? 30 : 22, weight: .regular))
                         .foregroundColor(.black)
-                        .frame(width: 52, height: 40)
+                        .frame(width: MBPlatform.isTV ? 76 : 52, height: MBPlatform.isTV ? 58 : 40)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plain).mbFocus()
                 .accessibilityLabel("推送")
                 Button {
                     showSearch = true
                 } label: {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 22, weight: .regular))
+                        .font(.system(size: MBPlatform.isTV ? 30 : 22, weight: .regular))
                         .foregroundColor(.black)
-                        .frame(width: 52, height: 40)
+                        .frame(width: MBPlatform.isTV ? 76 : 52, height: MBPlatform.isTV ? 58 : 40)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plain).mbFocus()
                 .accessibilityLabel("搜索")
             }
             .background(.ultraThinMaterial, in: Capsule())
             .overlay(Capsule().stroke(Color.black.opacity(0.08), lineWidth: 0.5))
             .shadow(color: .black.opacity(0.08), radius: 10, y: 2)
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, MBPlatform.isTV ? 64 : 20)
+        .mbFocusSection()
     }
 
     private var siteDisplayName: String {
@@ -229,7 +232,7 @@ struct HomeView: View {
     /// 横滑海报 3 张整 + 露第 4 张边，橙评分徽章右上、片名居中；
     /// 榜单/片单类栏目海报带错位叠层（截图同款）。
     private func posterRow(_ row: HomeRow) -> some View {
-        let cardW = UIScreen.main.bounds.width / 4.4
+        let cardW = UIScreen.main.bounds.width / (MBPlatform.isTV ? 7.4 : 4.4)
         let stacked = row.title.contains("榜单") || row.title.contains("片单")
         return VStack(alignment: .leading, spacing: 10) {
             Button {
@@ -240,20 +243,20 @@ struct HomeView: View {
             } label: {
                 HStack {
                     Text(row.title)
-                        .font(.system(size: 18, weight: .bold))
+                        .font(.system(size: MBPlatform.isTV ? 30 : 18, weight: .bold))
                         .foregroundColor(.black)
                     Spacer()
                     Image(systemName: "chevron.right")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundColor(.gray)
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, MBPlatform.isTV ? 64 : 16)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plain).mbFocus()
 
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 12) {
+                HStack(alignment: .top, spacing: MBPlatform.isTV ? 24 : 12) {
                     ForEach(row.vods) { vod in
                         NavigationLink {
                             if store.currentSite != nil {
@@ -277,21 +280,23 @@ struct HomeView: View {
                                            showSubtitle: false, showRemarks: false, homeStyle: true)
                             }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.plain).mbFocus()
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, MBPlatform.isTV ? 64 : 16)
+                .padding(.vertical, MBPlatform.isTV ? 14 : 0)
             }
             .frame(maxWidth: .infinity)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .mbFocusSection()
     }
 
     private var posterGrid: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("更多推荐")
-                    .font(.system(size: 18, weight: .bold))
+                    .font(.system(size: MBPlatform.isTV ? 30 : 18, weight: .bold))
                     .foregroundColor(.black)
                 Spacer()
                 Image(systemName: "chevron.right")
@@ -299,10 +304,10 @@ struct HomeView: View {
                     .foregroundColor(.gray)
             }
             .padding(.horizontal, 16)
-            LazyVGrid(columns: [GridItem(.fixed(PosterCard.gridWidth), spacing: 12),
-                                GridItem(.fixed(PosterCard.gridWidth), spacing: 12),
-                                GridItem(.fixed(PosterCard.gridWidth), spacing: 12)],
-                      spacing: 18) {
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(PosterCard.gridWidth),
+                                                         spacing: MBPlatform.isTV ? 24 : 12),
+                                     count: MBPlatform.isTV ? 6 : 3),
+                      spacing: MBPlatform.isTV ? 32 : 18) {
                 ForEach(vods) { vod in
                     NavigationLink {
                         if let site = store.currentSite {
@@ -311,7 +316,7 @@ struct HomeView: View {
                     } label: {
                         PosterCard(vod: vod, homeStyle: true)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).mbFocus()
                     .onAppear {
                         // 提前 6 个触发下一页，滑到底之前数据已到
                         if let idx = vods.firstIndex(where: { $0.id == vod.id }) {
@@ -322,8 +327,9 @@ struct HomeView: View {
                     }
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, MBPlatform.isTV ? 64 : 16)
         }
+        .mbFocusSection()
     }
 
     // MARK: - 数据
@@ -423,7 +429,7 @@ struct SitePickerView: View {
                                 .font(.caption.weight(.semibold)).foregroundColor(.gray)
                         }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).mbFocus()
                 }
                 Section {
                     ForEach(store.supportedSites) { site in
@@ -447,10 +453,10 @@ struct SitePickerView: View {
                                 }
                             }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.plain).mbFocus()
                     }
                 } header: {
-                    Text("可用站点（采集站 + 猫爪站）")
+                    Text(MBPlatform.isTV ? "可用站点（采集站；猫爪站 TV 版暂不支持）" : "可用站点（采集站 + 猫爪站）")
                 }
                 // 配置中心不进站点列表（changeable=0 功能站），单独入口保留：
                 // 登录夸克/百度等网盘 Cookie 在这里，网盘线路播不了先来这登录。
@@ -474,22 +480,24 @@ struct SitePickerView: View {
                                 }
                             }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.plain).mbFocus()
                     } header: {
                         Text("网盘配置")
                     }
                 }
                 if store.unsupportedCount > 0 {
                     Section {
-                        Text("另有 \(store.unsupportedCount) 个站点 iOS 不支持（电视版可用）")
+                        Text(MBPlatform.isTV
+                                 ? "另有 \(store.unsupportedCount) 个站点 Apple TV 不支持（猫爪/JAR 爬虫站）"
+                                 : "另有 \(store.unsupportedCount) 个站点 iOS 不支持（电视版可用）")
                             .foregroundColor(.gray).font(.footnote)
                     }
                 }
             }
             .navigationTitle("选择站点")
-            .navigationBarTitleDisplayMode(.inline)
+            .mbInlineTitle()
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .mbTopTrailing) {
                     Button("关闭") { dismiss() }
                 }
             }
@@ -508,12 +516,14 @@ struct EmptySourceView: View {
             Image(systemName: "play.rectangle.fill")
                 .font(.system(size: 56)).foregroundColor(.miraBlue)
             Text("mybox").font(.largeTitle).bold().foregroundColor(.black)
-            Text("空壳，先填点播源地址\n支持 config.json，也支持猫爪 index.js.md5")
+            Text(MBPlatform.isTV
+                 ? "空壳，先填点播源地址\n支持 config.json 采集站/直播源；猫爪 JS 源 TV 版暂不支持"
+                 : "空壳，先填点播源地址\n支持 config.json，也支持猫爪 index.js.md5")
                 .foregroundColor(.gray)
                 .multilineTextAlignment(.center)
-            TextField("https://…/config.json 或 …/index.js.md5", text: $input)
+            TextField(MBPlatform.isTV ? "https://…/config.json" : "https://…/config.json 或 …/index.js.md5", text: $input)
                 .autocapitalization(.none)
-                .keyboardType(.URL)
+                .mbURLKeyboard()
                 .foregroundColor(.black)
                 .padding(.horizontal, 16).padding(.vertical, 13)
                 .background(Color.white, in: RoundedRectangle(cornerRadius: 12))
@@ -528,7 +538,7 @@ struct EmptySourceView: View {
                     .frame(maxWidth: .infinity).padding(.vertical, 13)
                     .background(Color.miraBlue, in: Capsule())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plain).mbFocus()
             Button("使用自用源") {
                 store.applySource(
                     name: "自用源",
@@ -538,8 +548,9 @@ struct EmptySourceView: View {
             if store.loadingConfig { ProgressView() }
             if let e = store.configError { Text(e).foregroundColor(.red).font(.footnote) }
         }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(MBPlatform.isTV ? 64 : 24)
+        .frame(maxWidth: MBPlatform.isTV ? 980 : .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity)
         .background(Color.miraBackground)
     }
 

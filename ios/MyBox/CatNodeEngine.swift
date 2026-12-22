@@ -1,4 +1,5 @@
 import Foundation
+#if !os(tvOS)
 import CryptoKit
 import NodeMobile
 
@@ -808,3 +809,94 @@ final class CatNodeEngine {
       .finally(() => { switching = null; });
     """
 }
+
+#else
+
+// MARK: - tvOS 桩（Apple TV 版 1.0.0）
+//
+// 官方 NodeMobile（nodejs-mobile）只有 iOS slice，没有 tvOS 版，
+// 社区 fork 未验证不用。所以 Apple TV 版暂不支持猫爪 JS 源：
+// isCatSource 照常识别，ensureStarted/forceReload 直接抛明确错误，
+// 界面明说。采集站（config.json type 0/1）、CMS、直播不受影响，
+// Site.supported 在 tvOS 已把猫爪站排除出可用站点/搜索。
+
+final class CatNodeEngine {
+    static let shared = CatNodeEngine()
+    static let port = 9989
+    static var baseURL: String { "http://127.0.0.1:\(port)" }
+    static var currentPort: Int { port }
+
+    enum EngineError: LocalizedError {
+        case unsupportedOnTV
+        var errorDescription: String? {
+            "Apple TV 版暂不支持猫爪 JS 源（官方 Node 运行时没有 tvOS 版）。"
+                + "请填 config.json 采集站/直播源；猫爪源请在 iPhone 版使用。"
+        }
+    }
+
+    /// tvOS 只能可靠写 Caches（Documents 会被系统清理），桩日志放这里
+    static var workDir: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("catvod", isDirectory: true)
+    }
+    static var logURL: URL { workDir.appendingPathComponent("engine.log") }
+
+    static func clearSourceCache() {
+        try? FileManager.default.removeItem(at: workDir)
+        ImageCache.shared.removeAllObjects()
+    }
+
+    static func log(_ msg: String) {
+        let line = "[\(ISO8601DateFormatter().string(from: Date()))] \(msg)\n"
+        let fm = FileManager.default
+        try? fm.createDirectory(at: workDir, withIntermediateDirectories: true)
+        if let h = try? FileHandle(forWritingTo: logURL) {
+            h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close()
+        } else {
+            try? Data(line.utf8).write(to: logURL)
+        }
+    }
+
+    static func readLog() -> String {
+        if let s = try? String(contentsOf: logURL, encoding: .utf8), !s.isEmpty {
+            return String(s.suffix(20000))
+        }
+        return "Apple TV 版没有猫爪引擎（官方 Node 运行时无 tvOS 版），"
+            + "猫爪 JS 源暂不支持；采集站与直播可用。"
+    }
+
+    static func firstMD5(in text: String) -> String? {
+        let lower = text.lowercased()
+        var run = ""
+        for ch in lower {
+            if ch.isHexDigit { run.append(ch) } else {
+                if run.count == 32 { return run }
+                run = ""
+            }
+        }
+        return run.count == 32 ? run : nil
+    }
+
+    /// 与 iOS 同判定：index.js.md5 或直填 index.js
+    static func isCatSource(_ urlString: String) -> Bool {
+        let u = urlString.trimmingCharacters(in: .whitespaces).lowercased()
+        let path = u.components(separatedBy: "?").first ?? u
+        return path.hasSuffix(".js.md5") || path.hasSuffix(".js")
+    }
+
+    func ensureStarted(sourceURL: String,
+                       onPhase: @MainActor @escaping (String) -> Void = { _ in }) async throws {
+        Self.log("tvOS 拒绝猫爪源：\(sourceURL)")
+        throw EngineError.unsupportedOnTV
+    }
+
+    func forceReload(sourceURL: String,
+                     onPhase: @MainActor @escaping (String) -> Void = { _ in }) async throws {
+        throw EngineError.unsupportedOnTV
+    }
+
+    static func proxyAlive() async -> Bool { false }
+    static func healthOK() async -> Bool { false }
+    static func waitReady(seconds: Double) async -> Bool { false }
+}
+#endif

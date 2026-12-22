@@ -2,7 +2,16 @@ import SwiftUI
 import AVKit
 import Darwin
 
-/// AirPlay 路由选择器（系统按钮，白色图标适配深色控制栏）
+/// AirPlay 路由选择器（系统按钮，白色图标适配深色控制栏）。
+/// tvOS 无 AVRoutePickerView（Apple TV 本身就是接收端），只留图标占位，
+/// 投屏页在 tvOS 只显示 DLNA 列表。
+#if os(tvOS)
+struct AirPlayRoutePicker: View {
+    var body: some View {
+        Image(systemName: "airplayvideo").foregroundColor(.gray)
+    }
+}
+#else
 struct AirPlayRoutePicker: UIViewRepresentable {
     func makeUIView(context: Context) -> AVRoutePickerView {
         let v = AVRoutePickerView()
@@ -13,6 +22,7 @@ struct AirPlayRoutePicker: UIViewRepresentable {
     }
     func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
 }
+#endif
 
 struct DLNADevice: Identifiable {
     let id: String          // LOCATION
@@ -156,11 +166,13 @@ struct CastSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("AirPlay") {
-                    HStack {
-                        Text("隔空播放")
-                        Spacer()
-                        AirPlayRoutePicker().frame(width: 44, height: 32)
+                if !MBPlatform.isTV {
+                    Section("AirPlay") {
+                        HStack {
+                            Text("隔空播放")
+                            Spacer()
+                            AirPlayRoutePicker().frame(width: 44, height: 32)
+                        }
                     }
                 }
                 Section("DLNA 电视/盒子") {
@@ -187,18 +199,18 @@ struct CastSheet: View {
                     Section { Text(status).foregroundColor(.secondary) }
                 }
             }
-            .navigationTitle("投屏").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("投屏").mbInlineTitle()
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .mbTopTrailing) {
                     Button("完成") { dismiss() }
                 }
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .mbTopLeading) {
                     Button("重新搜索") { Task { await search() } }
                 }
             }
             .task { await search() }
         }
-        .presentationDetents([.medium, .large])
+        .mbDetents([.medium, .large])
     }
 
     private func search() async {

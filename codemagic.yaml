@@ -43,3 +43,43 @@ workflows:
           ls -lh mybox-1.0.0-ios-unsigned.ipa
     artifacts:
       - ios/mybox-1.0.0-ios-unsigned.ipa
+  # Apple TV 版 1.0.0（分支 mybox-tvos 手动触发）：与 iOS 共享源码，
+  # appletvos SDK、未签名 IPA（Payload 打包）。不链 NodeMobilePkg
+  # （官方无 tvOS slice，猫爪 JS 源暂不支持），不跑 iOS 液态玻璃 patch。
+  # 安装走 Xcode/devicectl 或 tvOS 侧载工具，不是 iPhone 的 Zeus。
+  mybox-tvos-unsigned:
+    name: Build mybox Apple TV IPA (unsigned)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: "16.4"
+    scripts:
+      - name: Generate icon (iOS + tvOS brand assets)
+        script: python3 ios/scripts/generate_icon.py --tv
+      - name: Install XcodeGen
+        script: brew install xcodegen
+      - name: Generate project
+        script: |
+          cd ios
+          xcodegen generate
+      - name: Build unsigned (tvOS)
+        script: |
+          cd ios
+          xcodebuild -project MyBox.xcodeproj -scheme MyBoxTV \
+            -configuration Release -sdk appletvos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            build
+      - name: Package IPA
+        script: |
+          cd ios
+          APP=$(find build -name "MyBoxTV.app" -path "*Release-appletvos*" | head -1)
+          echo "APP=$APP"
+          test -n "$APP"
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry mybox-tv-1.0.0-tvos-unsigned.ipa Payload
+          shasum -a 256 mybox-tv-1.0.0-tvos-unsigned.ipa
+          ls -lh mybox-tv-1.0.0-tvos-unsigned.ipa
+    artifacts:
+      - ios/mybox-tv-1.0.0-tvos-unsigned.ipa

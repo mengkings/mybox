@@ -6,7 +6,7 @@
 - MyBox/Assets.xcassets/SplashIcon.imageset/splash-icon.png（启动页同图）
 原图 media-generation-mybox-icon-3d，白底圆角四角已按绿色补齐为全幅。
 """
-import base64, os
+import base64, os, struct, subprocess, sys, zlib
 
 ICON_PNG_B64 = """
 iVBORw0KGgoAAAANSUhEUgAABAAAAAQACAMAAABIw9uxAAADAFBMVEX+/v7+/vz9//79/f38+/z5+/v7+fn5+fv4+Pj4+Pf59/f3
@@ -1891,6 +1891,87 @@ VmRB8nqhDP5HVmCUjZgCrwVhcWrYVFb054u0X6+8flhcmYzv2UNCFqDfXxYADNesuwDnCQApAmhUDr32
 /TsVYhHgMbuei/s+pTpSi/ohBmTdP6y8G4126NChakOMAcIlIcB/A9gf4AHgsBgdAAAAAElFTkSuQmCC
 """
 
+def _transparent_png(width, height):
+    """纯 Python 写全透明 PNG（tvOS 分层图标 Front 层，视差由 Back 层承担）。"""
+    def chunk(tag, data):
+        c = struct.pack(">I", len(data)) + tag + data
+        return c + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    raw = b"".join(b"\x00" + b"\x00" * (width * 4) for _ in range(height))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr)
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+def _resize_crop(src_png, out_path, width, height):
+    """把方形图标中心裁切+缩放成目标宽高比。PIL 优先，macOS 回落 sips。"""
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    try:
+        from PIL import Image
+        import io
+        img = Image.open(io.BytesIO(src_png)).convert("RGB")
+        scale = max(width / img.width, height / img.height)
+        img = img.resize((round(img.width * scale), round(img.height * scale)),
+                         Image.LANCZOS)
+        x = (img.width - width) // 2
+        y = (img.height - height) // 2
+        img.crop((x, y, x + width, y + height)).save(out_path, "PNG")
+        return
+    except ImportError:
+        pass
+    # sips: 先按目标宽高比中心裁（源图 1024x1024），再缩放
+    tmp = out_path + ".tmp.png"
+    with open(tmp, "wb") as f:
+        f.write(src_png)
+    crop_h = round(1024 * height / width)
+    if crop_h <= 1024:
+        subprocess.run(["sips", "-c", str(crop_h), "1024", tmp,
+                        "--out", tmp], check=True, capture_output=True)
+    else:
+        crop_w = round(1024 * width / height)
+        subprocess.run(["sips", "-c", "1024", str(crop_w), tmp,
+                        "--out", tmp], check=True, capture_output=True)
+    subprocess.run(["sips", "-z", str(height), str(width), tmp,
+                    "--out", out_path], check=True, capture_output=True)
+    os.remove(tmp)
+
+
+def write_tv_assets(png):
+    """Apple TV 分层图标 + Top Shelf（brandassets，Contents.json 已入库，
+    PNG 由本脚本 --tv 在 CI 落盘；Back=翠绿 m 全幅，Front=透明）。"""
+    root = os.path.join(os.path.dirname(__file__), "..", "MyBoxTVAssets.xcassets")
+    splash = os.path.join(root, "SplashIcon.imageset", "splash-icon.png")
+    os.makedirs(os.path.dirname(splash), exist_ok=True)
+    with open(splash, "wb") as f:
+        f.write(png)
+    print("tv splash written", splash)
+    brand = os.path.join(root, "App Icon & Top Shelf Image.brandassets")
+    stacks = (
+        ("App Icon.imagestack", ((400, 240), (800, 480))),
+        ("App Icon - App Store.imagestack", ((1280, 768),)),
+    )
+    for stack, sizes in stacks:
+        for w, h in sizes:
+            back = os.path.join(brand, stack, "Back.imagestacklayer",
+                                "Content.imageset", f"icon-back-{w}x{h}.png")
+            front = os.path.join(brand, stack, "Front.imagestacklayer",
+                                 "Content.imageset", f"icon-front-{w}x{h}.png")
+            _resize_crop(png, back, w, h)
+            os.makedirs(os.path.dirname(front), exist_ok=True)
+            with open(front, "wb") as f:
+                f.write(_transparent_png(w, h))
+            print("tv icon written", back, front)
+    shelves = (
+        ("Top Shelf Image.imageset", ((1920, 720), (3840, 1440))),
+        ("Top Shelf Image Wide.imageset", ((2320, 720), (4640, 1440))),
+    )
+    for folder, sizes in shelves:
+        for w, h in sizes:
+            name = ("top-shelf-wide" if "Wide" in folder else "top-shelf")
+            out = os.path.join(brand, folder, f"{name}-{w}x{h}.png")
+            _resize_crop(png, out, w, h)
+            print("tv top shelf written", out)
+
+
 def main():
     png = base64.b64decode(ICON_PNG_B64)
     root = os.path.join(os.path.dirname(__file__), "..", "MyBox", "Assets.xcassets")
@@ -1901,6 +1982,8 @@ def main():
         with open(out, "wb") as f:
             f.write(png)
         print("icon written", out, len(png))
+    if "--tv" in sys.argv:
+        write_tv_assets(png)
 
 if __name__ == "__main__":
     main()

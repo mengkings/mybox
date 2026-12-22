@@ -45,16 +45,18 @@ struct LiveView: View {
                         HStack(spacing: 8) {
                             ForEach(["全部"] + groupNames, id: \.self) { g in
                                 Button(g) { selectedGroup = g }
-                                    .font(.system(size: 14, weight: .semibold))
+                                    .font(.system(size: MBPlatform.isTV ? 23 : 14, weight: .semibold))
                                     .foregroundColor(selectedGroup == g ? .white : .black)
-                                    .padding(.horizontal, 14).padding(.vertical, 7)
+                                    .padding(.horizontal, MBPlatform.isTV ? 24 : 14)
+                                    .padding(.vertical, MBPlatform.isTV ? 12 : 7)
                                     .background(selectedGroup == g ? Color.miraBlue : Color.white,
                                                 in: Capsule())
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(.plain).mbFocus()
                             }
                         }
-                        .padding(.horizontal, 16).padding(.vertical, 10)
+                        .padding(.horizontal, MBPlatform.isTV ? 64 : 16).padding(.vertical, 10)
                     }
+                    .mbFocusSection()
                 }
                 Group {
                     if store.effectiveLiveURL.isEmpty {
@@ -98,7 +100,7 @@ struct LiveView: View {
                                                         .font(.caption).foregroundColor(.gray)
                                                 }
                                             }
-                                            .buttonStyle(.plain)
+                                            .buttonStyle(.plain).mbFocus()
                                             if ch.urls.count > 1 {
                                                 Button("换源") {
                                                     let cur = sourceIndex[ch.id] ?? 0
@@ -108,7 +110,7 @@ struct LiveView: View {
                                                 .foregroundColor(.miraBlue)
                                                 .padding(.horizontal, 10).padding(.vertical, 5)
                                                 .background(Color.black.opacity(0.06), in: Capsule())
-                                                .buttonStyle(.plain)
+                                                .buttonStyle(.plain).mbFocus()
                                             }
                                         }
                                     }
@@ -128,7 +130,7 @@ struct LiveView: View {
             .task(id: store.effectiveLiveURL) {
                 if !store.effectiveLiveURL.isEmpty { await load() }
             }
-            .refreshable { await load() }
+            .mbRefreshable { await load() }
             .fullScreenCover(item: $playing) { item in
                 PlayerScreen(item: item) { playing = nil }
             }
@@ -170,7 +172,7 @@ private struct ChannelLogo: View {
                     .foregroundColor(.miraBlue)
             }
         }
-        .frame(width: 68, height: 42)
+        .frame(width: MBPlatform.isTV ? 118 : 68, height: MBPlatform.isTV ? 72 : 42)
         .background(Color.white, in: RoundedRectangle(cornerRadius: 7))
         .overlay(RoundedRectangle(cornerRadius: 7)
             .stroke(Color.black.opacity(0.07), lineWidth: 0.5))
@@ -237,7 +239,7 @@ struct SearchView: View {
                 Divider()
                 if searching && results.isEmpty {
                     ProgressView()
-                        .controlSize(.large)
+                        .mbControlLarge()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if results.isEmpty {
                     if searched {
@@ -265,7 +267,7 @@ struct SearchView: View {
             .onAppear {
                 if !keyword.trimmingCharacters(in: .whitespaces).isEmpty, !searched {
                     Task { await search() }
-                } else if !searched {
+                } else if !searched, !MBPlatform.isTV {
                     fieldFocused = true
                 }
                 // 已搜过（从详情返回）：保持结果/滚动/选中站原样，键盘不弹
@@ -284,7 +286,7 @@ struct SearchView: View {
                     .frame(width: 34, height: 34)
                     .background(Color.black.opacity(0.06), in: Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plain).mbFocus()
             .accessibilityLabel("关闭搜索")
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass").foregroundColor(.gray)
@@ -302,7 +304,7 @@ struct SearchView: View {
                     } label: {
                         Image(systemName: "xmark.circle.fill").foregroundColor(.gray)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).mbFocus()
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 9)
@@ -313,7 +315,7 @@ struct SearchView: View {
             }
             .font(.subheadline.weight(.semibold))
             .foregroundColor(.miraBlue)
-            .buttonStyle(.plain)
+            .buttonStyle(.plain).mbFocus()
             Button {
                 fieldFocused = false
                 showSiteFilter = true
@@ -323,7 +325,7 @@ struct SearchView: View {
                     .foregroundColor(.black)
                     .frame(width: 34, height: 34)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plain).mbFocus()
             .accessibilityLabel("筛选站源")
         }
         .padding(.horizontal, 14)
@@ -345,12 +347,12 @@ struct SearchView: View {
                         } label: {
                             Image(systemName: "trash").foregroundColor(.gray)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.plain).mbFocus()
                         .accessibilityLabel("清空搜索历史")
                     }
                 }
                 if store.searchHistory.isEmpty {
-                    Text("搜全部站点（采集站 + 猫爪站），右上角可筛选站源")
+                    Text(MBPlatform.isTV ? "搜全部采集站，右上角可筛选站源（猫爪站 TV 版暂不支持）" : "搜全部站点（采集站 + 猫爪站），右上角可筛选站源")
                         .font(.subheadline).foregroundColor(.gray)
                 } else {
                     FlowLayout(spacing: 10) {
@@ -366,7 +368,7 @@ struct SearchView: View {
                                     .padding(.horizontal, 14).padding(.vertical, 8)
                                     .background(Color.black.opacity(0.05), in: Capsule())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.plain).mbFocus()
                         }
                     }
                 }
@@ -392,14 +394,14 @@ struct SearchView: View {
                         .background(selectedSiteKey == nil ? Color.miraBlue : Color.black.opacity(0.05),
                                     in: RoundedRectangle(cornerRadius: 9))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plain).mbFocus()
                 ForEach(siteCounts, id: \.site.key) { entry in
                     Button {
                         selectedSiteKey = entry.site.key
                     } label: {
                         HStack(spacing: 4) {
                             Text(entry.site.cleanName)
-                                .font(.system(size: 13, weight: selectedSiteKey == entry.site.key ? .bold : .regular))
+                                .font(.system(size: MBPlatform.isTV ? 21 : 13, weight: selectedSiteKey == entry.site.key ? .bold : .regular))
                                 .foregroundColor(selectedSiteKey == entry.site.key ? .miraBlue : .black)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.7)
@@ -416,21 +418,27 @@ struct SearchView: View {
                                         ? Color.miraBlue.opacity(0.1) : Color.clear,
                                     in: RoundedRectangle(cornerRadius: 9))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).mbFocus()
                 }
             }
             .padding(8)
         }
-        .scrollDismissesKeyboard(.immediately)
-        .frame(width: 134)
+        .mbScrollDismissKeyboard()
+        .frame(width: MBPlatform.isTV ? 300 : 134)
     }
 
     private var resultGrid: some View {
-        let cardWidth = (UIScreen.main.bounds.width - 134 - 34) / 2
+        // iOS 左栏 134 + 2 列；iOS 排版不变。tvOS 左栏 300 + 5 列，海报更大
+        let sidebarW: CGFloat = MBPlatform.isTV ? 300 : 134
+        let columns = MBPlatform.isTV ? 5 : 2
+        let cardWidth = MBPlatform.isTV
+            ? (UIScreen.main.bounds.width - sidebarW - 48 - 24 * 4) / 5
+            : (UIScreen.main.bounds.width - 134 - 34) / 2
         return ScrollView {
-            LazyVGrid(columns: [GridItem(.fixed(cardWidth), spacing: 10),
-                                GridItem(.fixed(cardWidth), spacing: 10)],
-                      spacing: 16) {
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(cardWidth),
+                                                         spacing: MBPlatform.isTV ? 24 : 10),
+                                     count: columns),
+                      spacing: MBPlatform.isTV ? 32 : 16) {
                 ForEach(Array(filtered.enumerated()), id: \.offset) { _, pair in
                     NavigationLink {
                         DetailView(site: pair.0, vodId: pair.1.vodId, vodName: pair.1.vodName,
@@ -458,15 +466,15 @@ struct SearchView: View {
                                     .padding(6)
                             }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).mbFocus()
                     .id(pair.0.key + "|" + pair.1.vodId)
                 }
             }
-            .padding(12)
+            .padding(MBPlatform.isTV ? 24 : 12)
             .scrollTargetLayout()
         }
         .scrollPosition(id: $gridScrollID, anchor: .top)
-        .scrollDismissesKeyboard(.immediately)
+        .mbScrollDismissKeyboard()
         .frame(maxWidth: .infinity)
     }
 
@@ -617,7 +625,7 @@ struct FavoritesView: View {
                         .overlay(Capsule().stroke(Color.black.opacity(0.08), lineWidth: 0.5))
                         .shadow(color: .black.opacity(0.08), radius: 10, y: 2)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).mbFocus()
                     Spacer()
                     if segment == 1, !store.history.isEmpty {
                         if selecting {
@@ -640,7 +648,7 @@ struct FavoritesView: View {
                                     .overlay(Capsule().stroke(Color.black.opacity(0.08), lineWidth: 0.5))
                                     .shadow(color: .black.opacity(0.08), radius: 10, y: 2)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.plain).mbFocus()
                         }
                     }
                 }
@@ -660,15 +668,15 @@ struct FavoritesView: View {
                     }
                 } else {
                     ScrollView {
-                        LazyVGrid(columns: [GridItem(.fixed(PosterCard.gridWidth), spacing: 12),
-                                            GridItem(.fixed(PosterCard.gridWidth), spacing: 12),
-                                            GridItem(.fixed(PosterCard.gridWidth), spacing: 12)],
-                                  spacing: 18) {
+                        LazyVGrid(columns: Array(repeating: GridItem(.fixed(PosterCard.gridWidth),
+                                                                     spacing: MBPlatform.isTV ? 24 : 12),
+                                                 count: MBPlatform.isTV ? 6 : 3),
+                                  spacing: MBPlatform.isTV ? 32 : 18) {
                             ForEach(items) { item in
                                 savedCard(item)
                             }
                         }
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, MBPlatform.isTV ? 64 : 16)
                         .padding(.bottom, 40)
                     }
                 }
@@ -687,7 +695,32 @@ struct FavoritesView: View {
     @ViewBuilder
     private func historyRow(_ item: SavedItem) -> some View {
         let site = store.allSupportedSites.first(where: { $0.key == item.siteKey })
-        HStack(alignment: .top, spacing: 14) {
+        // 整行可聚焦：tvOS 遥控器靠它进详情/多选；iOS 点按行为与原来一致
+        Group {
+            if selecting {
+                Button {
+                    if selected.contains(item.id) { selected.remove(item.id) }
+                    else { selected.insert(item.id) }
+                } label: { historyRowContent(item) }
+                .buttonStyle(.plain).mbFocus(scale: 1.02)
+            } else if let site {
+                NavigationLink {
+                    DetailView(site: site, vodId: item.vodId, vodName: item.vodName,
+                               fallbackPic: item.vodPic,
+                               autoplay: true,
+                               resumeEpisode: item.episodeName ?? "",
+                               resumePosition: item.position ?? 0)
+                } label: { historyRowContent(item) }
+                .buttonStyle(.plain).mbFocus(scale: 1.02)
+            } else {
+                historyRowContent(item)
+            }
+        }
+    }
+
+    private func historyRowContent(_ item: SavedItem) -> some View {
+        let site = store.allSupportedSites.first(where: { $0.key == item.siteKey })
+        return HStack(alignment: .top, spacing: 14) {
             if selecting {
                 Image(systemName: selected.contains(item.id) ? "checkmark.circle.fill" : "circle")
                     .font(.title3)
@@ -696,7 +729,7 @@ struct FavoritesView: View {
             }
             ZStack(alignment: .topTrailing) {
                 RemoteImage(urlString: item.vodPic)
-                    .frame(width: 92, height: 130).clipped()
+                    .frame(width: MBPlatform.isTV ? 150 : 92, height: MBPlatform.isTV ? 212 : 130).clipped()
                 if !item.remarks.isEmpty {
                     Text(item.remarks)
                         .font(.caption2.weight(.bold)).foregroundColor(.white)
@@ -727,25 +760,6 @@ struct FavoritesView: View {
         .padding(.vertical, 12)
         .contentShape(Rectangle())
         .overlay(alignment: .bottom) { Divider() }
-        .background(
-            Group {
-                if !selecting, let site {
-                    NavigationLink {
-                        DetailView(site: site, vodId: item.vodId, vodName: item.vodName,
-                                   fallbackPic: item.vodPic,
-                                   autoplay: true,
-                                   resumeEpisode: item.episodeName ?? "",
-                                   resumePosition: item.position ?? 0)
-                    } label: { Color.clear }
-                }
-            }
-        )
-        .onTapGesture {
-            if selecting {
-                if selected.contains(item.id) { selected.remove(item.id) }
-                else { selected.insert(item.id) }
-            }
-        }
     }
 
     @ViewBuilder
@@ -757,7 +771,7 @@ struct FavoritesView: View {
             } label: {
                 SavedPosterCard(item: item)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plain).mbFocus()
         } else {
             SavedPosterCard(item: item)
                 .opacity(0.45)
@@ -858,15 +872,18 @@ struct MineView: View {
                             }
                             .padding(16)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.plain).mbFocus()
                         if let e = store.configError {
                             Divider().padding(.leading, 16)
                             Text(e).foregroundColor(.red).font(.footnote)
                                 .padding(.horizontal, 16).padding(.vertical, 10)
                         }
                         Divider().padding(.leading, 16)
-                        Text("可用站点 \(store.supportedSites.count) 个（采集站 + 猫爪站）"
-                             + (store.unsupportedCount > 0 ? "，另有 \(store.unsupportedCount) 个 iOS 不支持" : ""))
+                        Text(MBPlatform.isTV
+                             ? "可用站点 \(store.supportedSites.count) 个（采集站）"
+                                + (store.unsupportedCount > 0 ? "，另有 \(store.unsupportedCount) 个 Apple TV 不支持（猫爪/JAR 站）" : "")
+                             : "可用站点 \(store.supportedSites.count) 个（采集站 + 猫爪站）"
+                                + (store.unsupportedCount > 0 ? "，另有 \(store.unsupportedCount) 个 iOS 不支持" : ""))
                             .font(.footnote).foregroundColor(.gray)
                             .padding(.horizontal, 16).padding(.vertical, 10)
                     }
@@ -875,7 +892,7 @@ struct MineView: View {
                     card {
                         VStack(alignment: .leading, spacing: 10) {
                             TextField("https://…/live.txt 或 .m3u（留空用视频源自带）", text: $liveInput)
-                                .autocapitalization(.none).keyboardType(.URL)
+                                .autocapitalization(.none).mbURLKeyboard()
                                 .foregroundColor(.black)
                                 .padding(.horizontal, 12).padding(.vertical, 10)
                                 .background(Color.black.opacity(0.05),
@@ -891,7 +908,7 @@ struct MineView: View {
                                 }
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundColor(.miraBlue)
-                                .buttonStyle(.plain)
+                                .buttonStyle(.plain).mbFocus()
                             }
                         }
                         .padding(16)
@@ -918,7 +935,7 @@ struct MineView: View {
                             }
                             .padding(16)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.plain).mbFocus()
                     }
 
                     sectionTitle("配置")
@@ -936,7 +953,7 @@ struct MineView: View {
                                 Image(systemName: "chevron.right")
                                     .font(.subheadline.weight(.semibold)).foregroundColor(.gray)
                             }.padding(16)
-                        }.buttonStyle(.plain)
+                        }.buttonStyle(.plain).mbFocus()
                         Divider().padding(.leading, 16)
                         NavigationLink { DanmakuSettingsView() } label: {
                             HStack(spacing: 12) {
@@ -951,7 +968,7 @@ struct MineView: View {
                                 Image(systemName: "chevron.right")
                                     .font(.subheadline.weight(.semibold)).foregroundColor(.gray)
                             }.padding(16)
-                        }.buttonStyle(.plain)
+                        }.buttonStyle(.plain).mbFocus()
                     }
 
                     sectionTitle("数据")
@@ -975,7 +992,7 @@ struct MineView: View {
                             }
                             .padding(16)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.plain).mbFocus()
                         Divider().padding(.leading, 16)
                         NavigationLink {
                             CacheManagerView()
@@ -996,7 +1013,7 @@ struct MineView: View {
                             }
                             .padding(16)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.plain).mbFocus()
                         Divider().padding(.leading, 16)
                         HStack(spacing: 12) {
                             Image(systemName: "eye.slash.fill")
@@ -1017,9 +1034,9 @@ struct MineView: View {
                     sectionTitle("关于")
                     card {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("mybox iOS \(appVersion) · 孟伟 · mengkings")
+                            Text(MBPlatform.isTV ? "mybox Apple TV \(appVersion) · 孟伟 · mengkings" : "mybox iOS \(appVersion) · 孟伟 · mengkings")
                                 .font(.subheadline.weight(.medium)).foregroundColor(.black)
-                            Text("空壳播放器，源由自己添加。采集站与猫爪站均可用。")
+                            Text(MBPlatform.isTV ? "空壳播放器，源由自己添加。采集站与直播可用；猫爪 JS 源 TV 版暂不支持。" : "空壳播放器，源由自己添加。采集站与猫爪站均可用。")
                                 .font(.footnote).foregroundColor(.gray)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1034,6 +1051,17 @@ struct MineView: View {
                         }
                     }
 
+                    if MBPlatform.isTV {
+                        card {
+                            Button { showTMDBSettings = true } label: {
+                                HStack {
+                                    Text("TMDB 密钥").foregroundColor(.black)
+                                    Spacer()
+                                    Image(systemName: "chevron.right").foregroundColor(.gray)
+                                }.padding(16)
+                            }.buttonStyle(.plain).mbFocus()
+                        }
+                    }
                     card {
                         Button { showEngineLog = true } label: {
                             HStack {
@@ -1041,12 +1069,12 @@ struct MineView: View {
                                 Spacer()
                                 Image(systemName: "chevron.right").foregroundColor(.gray)
                             }.padding(16)
-                        }.buttonStyle(.plain)
+                        }.buttonStyle(.plain).mbFocus()
                     }
 
                     Color.clear.frame(height: 110)
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, MBPlatform.isTV ? 300 : 16)
                 .padding(.top, 14)
             }
             .background(Color.miraBackground)
@@ -1143,12 +1171,11 @@ struct TMDBSettingsView: View {
                     Text("密钥只保存在本机。填好后大封面和演职照片优先用 TMDB 高清图；没填或查不到时自动用豆瓣。支持 TMDB v3 API Key 和 v4 Read Access Token。")
                 }
             }
-            .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
+            .mbSettingsList()
             .background(Color.miraBackground)
             .navigationTitle("TMDB")
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .mbTopTrailing) {
                     Button("关闭") { dismiss() }
                 }
             }
@@ -1168,8 +1195,8 @@ struct SourceSettingsView: View {
         NavigationStack {
             List {
                 Section {
-                    TextField("视频源地址：config.json 或猫爪 index.js.md5", text: $urlInput)
-                        .autocapitalization(.none).keyboardType(.URL)
+                    TextField(MBPlatform.isTV ? "视频源地址：config.json（猫爪源 TV 版暂不支持）" : "视频源地址：config.json 或猫爪 index.js.md5", text: $urlInput)
+                        .autocapitalization(.none).mbURLKeyboard()
                         .foregroundColor(.black)
                     TextField("名称（可选）", text: $nameInput)
                         .foregroundColor(.black)
@@ -1206,28 +1233,21 @@ struct SourceSettingsView: View {
                                     }
                                 }
                             }
-                            .buttonStyle(.plain)
-                            .swipeActions(edge: .trailing) {
-                                Button(role: .destructive) {
-                                    store.deleteSource(item.id)
-                                } label: {
-                                    Label("删除", systemImage: "trash")
-                                }
-                            }
+                            .buttonStyle(.plain).mbFocus()
+                            .mbSwipeDelete { store.deleteSource(item.id) }
                         }
                     }
                 } header: {
                     Text("历史记录")
                 } footer: {
-                    Text("点选历史记录切换并加载，左滑删除。")
+                    Text(MBPlatform.isTV ? "点选历史记录切换并加载，长按删除。" : "点选历史记录切换并加载，左滑删除。")
                 }
             }
-            .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
+            .mbSettingsList()
             .background(Color.miraBackground)
             .navigationTitle("设置视频源")
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .mbTopTrailing) {
                     Button("关闭") { dismiss() }
                 }
             }
@@ -1376,12 +1396,12 @@ struct CacheManagerView: View {
                         Button("清理") { pendingClear = entry }
                             .font(.subheadline.weight(.semibold))
                             .foregroundColor(.miraBlue)
-                            .buttonStyle(.plain)
+                            .buttonStyle(.plain).mbFocus()
                     }
                     .padding(.vertical, 4)
                 }
             } footer: {
-                Text("源缓存清理后，当前源下次加载会重新对比 MD5 并下载；接口缓存清理后首页/搜索重新拉取。收藏、历史与源地址不在缓存里，不受影响。")
+                Text(MBPlatform.isTV ? "接口缓存清理后首页/搜索重新拉取。收藏、历史与源地址不在缓存里，不受影响。" : "源缓存清理后，当前源下次加载会重新对比 MD5 并下载；接口缓存清理后首页/搜索重新拉取。收藏、历史与源地址不在缓存里，不受影响。")
             }
             Section {
                 Button(role: .destructive) {
@@ -1394,11 +1414,10 @@ struct CacheManagerView: View {
                 }
             }
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
+        .mbSettingsList()
         .background(Color.miraBackground)
         .navigationTitle("缓存管理")
-        .navigationBarTitleDisplayMode(.inline)
+        .mbInlineTitle()
         .onAppear { refresh() }
         .confirmationDialog(pendingClear.map { "清理\($0.title)？" } ?? "",
                             isPresented: Binding(
@@ -1435,7 +1454,7 @@ struct EngineLogView: View {
                     .font(.system(.footnote, design: .monospaced))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(16)
-                    .textSelection(.enabled)
+                    .mbTextSelection()
             }
             .navigationTitle("引擎日志")
         }
@@ -1463,7 +1482,7 @@ struct PushView: View {
                     .font(.system(size: 32, weight: .heavy)).foregroundColor(.black)
                 VStack(spacing: 0) {
                     TextField("请输入推送链接", text: $link)
-                        .autocapitalization(.none).keyboardType(.URL)
+                        .autocapitalization(.none).mbURLKeyboard()
                         .focused($linkFocused)
                         .foregroundColor(.black)
                         .padding(.vertical, 14)
@@ -1494,16 +1513,16 @@ struct PushView: View {
             .padding(20)
             .background(Color.miraBackground)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .mbTopTrailing) {
                     Button("关闭") { dismiss() }
                 }
             }
-            .onAppear { linkFocused = true }
+            .onAppear { if !MBPlatform.isTV { linkFocused = true } }
             .fullScreenCover(item: $playing) { item in
                 PlayerScreen(item: item) { playing = nil }
             }
         }
-        .presentationDetents([.medium, .large])
+        .mbDetents([.medium, .large])
     }
 
     private func submit() {
@@ -1559,13 +1578,12 @@ struct SearchSiteFilterView: View {
                     Text("关掉的站不参与搜索。开启的站全部参与搜索。")
                 }
             }
-            .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
+            .mbSettingsList()
             .background(Color.miraBackground)
             .navigationTitle("筛选站源")
-            .navigationBarTitleDisplayMode(.inline)
+            .mbInlineTitle()
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .mbTopLeading) {
                     Button {
                         dismiss()
                     } label: {
@@ -1574,9 +1592,9 @@ struct SearchSiteFilterView: View {
                             .frame(width: 32, height: 32)
                             .background(Color.black.opacity(0.06), in: Circle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).mbFocus()
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .mbTopTrailing) {
                     Button {
                         dismiss()
                     } label: {
@@ -1585,7 +1603,7 @@ struct SearchSiteFilterView: View {
                             .frame(width: 32, height: 32)
                             .background(Color.black.opacity(0.06), in: Circle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).mbFocus()
                 }
             }
         }

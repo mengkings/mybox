@@ -30,3 +30,27 @@ GitHub Actions macos：XcodeGen 生成工程，未签名 IPA，侧载（AltStore
 NodeMobile 二进制经本地 SPM 包 `NodeMobilePkg` 按 checksum 下载官方 release。
 
 本地：`brew install xcodegen && xcodegen generate && open MyBox.xcodeproj`
+
+## Apple TV 版（tvOS 1.0.0，分支 mybox-tvos）
+
+与 iOS 共享同一套源码/排版（`MyBox/`），`project.yml` 里 `MyBoxTV`
+target（platform tvOS 17，版本号 1.0.0），遥控器焦点适配在
+`MyBox/TVCompat.swift`（plain 按钮统一焦点放大、播放页播放/暂停键与
+Menu 键、进度条聚焦左右键快进/退 10 秒、控制层不自动隐藏防丢焦点）。
+首页栏目行/详情/搜索/设置同排版，尺寸按 TV 放大（一行更多海报）。
+
+限制（明说）：
+
+- **猫爪 JS 源暂不支持**：官方 NodeMobile 无 tvOS slice，社区 fork
+  未验证不用。`CatNodeEngine` 在 tvOS 是桩，填猫爪源会明确报错；
+  采集站（config.json type 0/1）、CMS、直播可用，猫爪站不进站点
+  列表/搜索。
+- 配置中心网页打不开（tvOS 无 WKWebView），网盘登录等请在 iPhone 版操作。
+- 无分享面板/剪贴板/文件导入字幕/下载剧集，界面内均有明说。
+- 播放控制层在 TV 上不自动隐藏（隐藏会丢遥控器焦点），Menu 键退出播放。
+
+构建：Codemagic `mybox-tvos-unsigned` workflow（手动触发，分支选
+mybox-tvos），Xcode 16.4、appletvos SDK、未签名 IPA
+`mybox-tv-1.0.0-tvos-unsigned.ipa`；本地同理
+`python3 scripts/generate_icon.py --tv && xcodegen generate` 后选
+MyBoxTV scheme。安装走 Xcode/devicectl 或 tvOS 侧载工具。

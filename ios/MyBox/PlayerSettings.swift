@@ -84,11 +84,10 @@ struct PlayerSettingsHomeView: View {
                 Text("默认 KSPlayer FFmpeg 内核；杜比片源（MP4/MOV/HLS）自动走系统内核原生杜比，失败自动切回。")
             }
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
+        .mbSettingsList()
         .background(Color.miraBackground)
         .navigationTitle("播放器")
-        .navigationBarTitleDisplayMode(.inline)
+        .mbInlineTitle()
     }
 }
 
@@ -142,11 +141,10 @@ struct KSPlayerSettingsView: View {
                 }
             }
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
+        .mbSettingsList()
         .background(Color.miraBackground)
         .navigationTitle("KSPlayer")
-        .navigationBarTitleDisplayMode(.inline)
+        .mbInlineTitle()
         .onChange(of: subFontSize) { _ in PlayerSettings.applySubtitleStyle() }
         .onChange(of: subBottom) { _ in PlayerSettings.applySubtitleStyle() }
     }
@@ -165,19 +163,20 @@ struct PlayerUISettingsView: View {
             Section {
                 Toggle("全屏显示剧集名", isOn: $showTitle)
                 Toggle("滑动手势提示", isOn: $gestureHint)
-                pickerRow("默认屏幕方向", selection: $orientation, options: [
-                    ("video", "视频方向"), ("landscape", "横屏"), ("portrait", "竖屏"),
-                ])
+                if !MBPlatform.isTV {
+                    pickerRow("默认屏幕方向", selection: $orientation, options: [
+                        ("video", "视频方向"), ("landscape", "横屏"), ("portrait", "竖屏"),
+                    ])
+                }
                 pickerRow("显示剧名 Logo", selection: $logoPos, options: [
                     ("left", "左侧"), ("right", "右侧"), ("hidden", "不显示"),
                 ])
             }
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
+        .mbSettingsList()
         .background(Color.miraBackground)
         .navigationTitle("播放界面")
-        .navigationBarTitleDisplayMode(.inline)
+        .mbInlineTitle()
     }
 }
 
@@ -235,11 +234,10 @@ struct PlayerControlSettingsView: View {
                 Toggle("滑动调节进度", isOn: $slideProgress)
             }
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
+        .mbSettingsList()
         .background(Color.miraBackground)
         .navigationTitle("播放控制")
-        .navigationBarTitleDisplayMode(.inline)
+        .mbInlineTitle()
     }
 
     private var tapOptions: [(String, String)] {
@@ -277,8 +275,7 @@ private func stepperRow(_ title: String, value: Binding<Double>,
         Spacer()
         Text("\(Int(value.wrappedValue))\(unit)").foregroundColor(.black)
             .monospacedDigit()
-        Stepper("", value: value, in: range, step: step)
-            .labelsHidden()
+        MBStepper(value: value, range: range, step: step)
     }
 }
 

@@ -158,7 +158,7 @@ final class Store: ObservableObject {
         configError = nil
         if CatNodeEngine.isCatSource(configURL) {
             loadingConfig = true
-            loadPhase = "正在对比 index.js.md5"
+            loadPhase = MBPlatform.isTV ? "猫爪源 TV 版暂不支持" : "正在对比 index.js.md5"
             do {
                 try await CatNodeEngine.shared.forceReload(sourceURL: configURL) { [weak self] phase in
                     self?.loadPhase = phase
@@ -199,7 +199,9 @@ final class Store: ObservableObject {
     private func refreshConfig() async {
         loadingConfig = true
         configError = nil
-        loadPhase = CatNodeEngine.isCatSource(configURL) ? "正在对比 index.js.md5" : "正在下载 config.json"
+        loadPhase = CatNodeEngine.isCatSource(configURL)
+            ? (MBPlatform.isTV ? "猫爪源 TV 版暂不支持" : "正在对比 index.js.md5")
+            : "正在下载 config.json"
         do {
             let fresh = try await API.loadConfig(configURL) { [weak self] phase in
                 self?.loadPhase = phase
