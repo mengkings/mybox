@@ -49,7 +49,7 @@ struct HomeView: View {
             }
             .background(Color.white)
             .background(GeometryReader { geo in
-                Color.clear.onAppear { topInset = max(62, geo.safeAreaInsets.top + 10) }
+                Color.clear.onAppear { topInset = max(54, geo.safeAreaInsets.top + 2) }
             })
             .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $showSitePicker) {
@@ -88,8 +88,8 @@ struct HomeView: View {
     private var content: some View {
         ZStack(alignment: .top) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 26) {
-                    Color.clear.frame(height: topInset + 56)
+                VStack(alignment: .leading, spacing: 24) {
+                    Color.clear.frame(height: topInset + 48)
                     if let error {
                         Text(error).foregroundColor(.red).padding(.horizontal, 16)
                     }
@@ -138,7 +138,7 @@ struct HomeView: View {
             }
             .buttonStyle(.plain)
             Text(categories.first(where: { $0.typeId == selectedType })?.typeName ?? "分类")
-                .font(.system(size: 22, weight: .bold)).foregroundColor(.black)
+                .font(.system(size: 18, weight: .bold)).foregroundColor(.black)
             Spacer()
         }
         .padding(.horizontal, 16)
@@ -155,16 +155,16 @@ struct HomeView: View {
                 showSitePicker = true
             } label: {
                 HStack(spacing: 7) {
-                    VStack(spacing: 2.5) {
-                        Capsule().stroke(Color.miraBlue, lineWidth: 2.2).frame(width: 20, height: 8)
-                        Capsule().stroke(Color.miraBlue, lineWidth: 2.2).frame(width: 20, height: 8)
+                    VStack(spacing: 2) {
+                        Capsule().stroke(Color.miraBlue, lineWidth: 1.8).frame(width: 16, height: 6.5)
+                        Capsule().stroke(Color.miraBlue, lineWidth: 1.8).frame(width: 16, height: 6.5)
                     }
                     Text(siteDisplayName)
                         .font(.system(size: 17, weight: .medium))
                         .lineLimit(1)
                 }
                 .foregroundColor(.black)
-                .padding(.horizontal, 16).frame(height: 48)
+                .padding(.horizontal, 13).frame(height: 40)
                 .background(.ultraThinMaterial, in: Capsule())
                 .overlay(Capsule().stroke(Color.black.opacity(0.08), lineWidth: 0.5))
                 .shadow(color: .black.opacity(0.08), radius: 10, y: 2)
@@ -180,7 +180,7 @@ struct HomeView: View {
                     Image(systemName: "paperplane")
                         .font(.system(size: 22, weight: .regular))
                         .foregroundColor(.black)
-                        .frame(width: 52, height: 48)
+                        .frame(width: 52, height: 40)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("推送")
@@ -190,7 +190,7 @@ struct HomeView: View {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 22, weight: .regular))
                         .foregroundColor(.black)
-                        .frame(width: 52, height: 48)
+                        .frame(width: 52, height: 40)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("搜索")
@@ -199,7 +199,7 @@ struct HomeView: View {
             .overlay(Capsule().stroke(Color.black.opacity(0.08), lineWidth: 0.5))
             .shadow(color: .black.opacity(0.08), radius: 10, y: 2)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 20)
     }
 
     private var siteDisplayName: String {
@@ -231,7 +231,7 @@ struct HomeView: View {
     private func posterRow(_ row: HomeRow) -> some View {
         let cardW = UIScreen.main.bounds.width / 4.4
         let stacked = row.title.contains("榜单") || row.title.contains("片单")
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 10) {
             Button {
                 if let typeId = row.typeId {
                     selectedType = typeId
@@ -240,11 +240,11 @@ struct HomeView: View {
             } label: {
                 HStack {
                     Text(row.title)
-                        .font(.system(size: 21, weight: .bold))
+                        .font(.system(size: 18, weight: .bold))
                         .foregroundColor(.black)
                     Spacer()
                     Image(systemName: "chevron.right")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundColor(.gray)
                 }
                 .padding(.horizontal, 16)
@@ -253,7 +253,7 @@ struct HomeView: View {
             .buttonStyle(.plain)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 11) {
+                HStack(alignment: .top, spacing: 12) {
                     ForEach(row.vods) { vod in
                         NavigationLink {
                             if store.currentSite != nil {
@@ -263,18 +263,18 @@ struct HomeView: View {
                             if stacked {
                                 ZStack(alignment: .topLeading) {
                                     RemoteImage(urlString: vod.vodPic, placeholderIcon: false)
-                                        .frame(width: cardW, height: cardW * 1.42)
+                                        .frame(width: cardW, height: cardW * 1.5)
                                         .clipped()
                                         .clipShape(RoundedRectangle(cornerRadius: 10))
                                         .offset(x: 10, y: 4)
                                         .opacity(0.85)
                                     PosterCard(vod: vod, width: cardW,
-                                               showSubtitle: false, showRemarks: false)
+                                               showSubtitle: false, showRemarks: false, homeStyle: true)
                                 }
                                 .frame(width: cardW + 10, alignment: .leading)
                             } else {
                                 PosterCard(vod: vod, width: cardW,
-                                           showSubtitle: false, showRemarks: false)
+                                           showSubtitle: false, showRemarks: false, homeStyle: true)
                             }
                         }
                         .buttonStyle(.plain)
@@ -291,11 +291,11 @@ struct HomeView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("更多推荐")
-                    .font(.system(size: 20, weight: .bold))
+                    .font(.system(size: 18, weight: .bold))
                     .foregroundColor(.black)
                 Spacer()
                 Image(systemName: "chevron.right")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundColor(.gray)
             }
             .padding(.horizontal, 16)
@@ -309,7 +309,7 @@ struct HomeView: View {
                             vodDestination(vod)
                         }
                     } label: {
-                        PosterCard(vod: vod)
+                        PosterCard(vod: vod, homeStyle: true)
                     }
                     .buttonStyle(.plain)
                     .onAppear {

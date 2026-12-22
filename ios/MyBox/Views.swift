@@ -16,13 +16,15 @@ struct PosterCard: View {
     /// 首页栏目行照 MiraPlay 只显示片名（无年份/类型副行、无备注徽章）
     var showSubtitle: Bool = true
     var showRemarks: Bool = true
+    /// 首页一比一量测样式（5.5.0）：海报高比1.5、片名14、徽章小一号；默认关不影响其他页
+    var homeStyle: Bool = false
     @State private var fallbackPic: String?
     /// 3 列网格卡宽：屏宽减左右边距 16×2 与列距 12×2 后均分，写死防封面原图撑爆溢出。
     static var gridWidth: CGFloat {
         (UIScreen.main.bounds.width - 32 - 24) / 3
     }
     var body: some View {
-        VStack(alignment: .center, spacing: 6) {
+        VStack(alignment: .center, spacing: homeStyle ? 5 : 6) {
             ZStack(alignment: .bottomLeading) {
                 RemoteImage(urlString: fallbackPic ?? vod.vodPic) {
                     // 源站海报空/失效：按片名豆瓣补图
@@ -30,7 +32,7 @@ struct PosterCard: View {
                         Task { fallbackPic = await PosterArtwork.fetch(title: vod.vodName, year: vod.vodYear) }
                     }
                 }
-                    .frame(width: width, height: width * 1.42)
+                    .frame(width: width, height: width * (homeStyle ? 1.5 : 1.42))
                     .clipped()
                     .task {
                         if vod.vodPic.isEmpty, fallbackPic == nil {
@@ -48,12 +50,12 @@ struct PosterCard: View {
             }
             .overlay(alignment: .topTrailing) {
                 if showRating, let rating = vod.ratingText {
-                    RatingBadge(text: rating).padding(6)
+                    RatingBadge(text: rating, compact: homeStyle).padding(homeStyle ? 4 : 6)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 10))
             Text(vod.vodName)
-                .font(.system(size: 14.5))
+                .font(.system(size: homeStyle ? 14 : 14.5))
                 .foregroundColor(.black)
                 .multilineTextAlignment(.center)
                 .lineLimit(1)
@@ -75,11 +77,12 @@ struct PosterCard: View {
 /// 只有源站给了有效评分（0–10）才显示，无数据不占位、不编造。
 struct RatingBadge: View {
     let text: String
+    var compact: Bool = false
     var body: some View {
         Text("评分:\(text)")
-            .font(.system(size: 11, weight: .bold))
+            .font(.system(size: compact ? 10 : 11, weight: .bold))
             .foregroundColor(.white)
-            .padding(.horizontal, 6).padding(.vertical, 3)
+            .padding(.horizontal, compact ? 5 : 6).padding(.vertical, compact ? 2.5 : 3)
             .background(Color.miraOrange, in: RoundedRectangle(cornerRadius: 5))
             .accessibilityLabel("评分 \(text)")
     }
