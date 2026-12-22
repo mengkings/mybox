@@ -1,0 +1,73 @@
+name: TV screenshot Android 9 emulator
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  shot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: mybox
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - name: SDK
+        run: |
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n1)"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" --install "platform-tools" "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.2.12479018"
+          ln -sfn android-37.0 "$ANDROID_HOME/platforms/android-37" || true
+          echo "CHAQUOPY_BUILD_PYTHON=$(which python)" >> "$GITHUB_ENV"
+          python -m pip install --quiet pillow && python scripts/generate_mybox_icons.py
+      - name: Preset self source
+        run: |
+          grep -rl 'KV.get(KVKeys.API_URL, "")' app/src/main/java | xargs sed -i 's|KV.get(KVKeys.API_URL, "")|KV.get(KVKeys.API_URL, "https://cdn.jsdelivr.net/gh/mengkings/mybox-source@main/config.json")|g'
+      - name: Build
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:assembleDebug --no-daemon -PMYBOX_TV_BUILD=true -PMYBOX_ABI=x86_64 -PMYBOX_VERSION_CODE=100 -PMYBOX_VERSION_NAME=1.0.0
+          cp app/build/outputs/apk/debug/*.apk /tmp/mybox-tv.apk
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Screenshots
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 28
+          target: google_apis
+          arch: x86_64
+          profile: tv_1080p
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: |
+            adb install -r /tmp/mybox-tv.apk
+            timeout 20 adb shell am start -n com.mengwei.mybox/com.github.avbox.osc.ui.tv.TvHomeActivity || adb shell monkey -p com.mengwei.mybox -c android.intent.category.LEANBACK_LAUNCHER 1
+            sleep 60
+            adb exec-out screencap -p > tv-home.png
+            adb shell input keyevent 22; sleep 2; adb shell input keyevent 22; sleep 2
+            adb shell input keyevent 22; sleep 2; adb shell input keyevent 22; sleep 2
+            adb exec-out screencap -p > tv-nav-settings-focus.png
+            adb shell input keyevent 23; sleep 3
+            adb exec-out screencap -p > tv-settings-menu.png
+            adb shell input keyevent 20; sleep 1; adb shell input keyevent 20; sleep 1
+            adb shell input keyevent 20; sleep 1; adb shell input keyevent 20; sleep 1
+            adb shell input keyevent 20; sleep 1; adb shell input keyevent 20; sleep 1
+            adb shell input keyevent 23; sleep 3
+            adb exec-out screencap -p > tv-settings.png
+            adb logcat -d > tv-logcat.txt || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tv-screenshots-android9
+          path: |
+            tv-*.png
+            tv-logcat.txt
+          if-no-files-found: warn
