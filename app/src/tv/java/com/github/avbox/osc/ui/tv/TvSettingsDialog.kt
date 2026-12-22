@@ -113,7 +113,11 @@ internal class TvSettingsDialog(
                 android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
                 intArrayOf(0xFF020508.toInt(), 0xFF041C32.toInt()),
             )
-            addView(content)
+            // tvOS settings: centered column, not full-width
+            val centered = android.widget.FrameLayout(context)
+            centered.addView(content, android.widget.FrameLayout.LayoutParams(
+                dp(1100), android.view.ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL))
+            addView(centered)
         }
         setContentView(scroll)
         content.getChildAt(0)?.requestFocus()

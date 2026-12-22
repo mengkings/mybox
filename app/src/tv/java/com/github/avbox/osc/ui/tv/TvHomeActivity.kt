@@ -81,19 +81,22 @@ class TvHomeActivity : BaseActivity() {
             }
             elevation = dp(16).toFloat()
         }
-        liveButton = livePill { startActivity(Intent(this, LivePlayActivity::class.java)) }
-        navigation.addView(liveButton, LinearLayout.LayoutParams(dp(132), dp(44)))
-        navigation.addView(View(this), LinearLayout.LayoutParams(0, dp(44), 1f))
-        navigation.addView(iconButton(R.drawable.ic_tv_search, getString(R.string.tv_ui_003)) { showSearch() },
-            LinearLayout.LayoutParams(dp(52), dp(44)).apply { rightMargin = dp(12) })
-        navigation.addView(iconButton(R.drawable.ic_tab_collect, getString(R.string.tv_ui_005)) {
+        // tvOS-style top tab bar: centered floating glass pill, text tabs
+        liveButton = tabButton(getString(R.string.tab_home)) {
+            section = 0; rails.clear(); rowAdapter.clear(); renderHome()
+        }
+        navigation.addView(liveButton, LinearLayout.LayoutParams(-2, dp(48)))
+        navigation.addView(tabButton("直播") { // i18n: keep(tvOS tab label)
+            startActivity(Intent(this, LivePlayActivity::class.java))
+        }, LinearLayout.LayoutParams(-2, dp(48)).apply { leftMargin = dp(8) })
+        navigation.addView(tabButton(getString(R.string.tv_ui_003)) { showSearch() },
+            LinearLayout.LayoutParams(-2, dp(48)).apply { leftMargin = dp(8) })
+        navigation.addView(tabButton(getString(R.string.tv_ui_005)) {
             section = 3; showRecords()
-        }, LinearLayout.LayoutParams(dp(52), dp(44)).apply { rightMargin = dp(12) })
-        navigation.addView(iconButton(R.drawable.ic_tv_sliders, getString(R.string.tv_ui_009)) { showTopMenu() },
-            LinearLayout.LayoutParams(dp(52), dp(44)))
-        root.addView(navigation, FrameLayout.LayoutParams(-1, dp(84), Gravity.TOP).apply {
-            leftMargin = dp(48)
-            rightMargin = dp(48)
+        }, LinearLayout.LayoutParams(-2, dp(48)).apply { leftMargin = dp(8) })
+        navigation.addView(tabButton(getString(R.string.tv_ui_009)) { showTopMenu() },
+            LinearLayout.LayoutParams(-2, dp(48)).apply { leftMargin = dp(8) })
+        root.addView(navigation, FrameLayout.LayoutParams(-2, dp(64), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
             topMargin = dp(24)
         })
         val bottom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -557,6 +560,24 @@ class TvHomeActivity : BaseActivity() {
         }
         setOnClickListener { click() }
         categoryChips.add(this)
+    }
+
+    private fun tabButton(value: String, click: () -> Unit) = label(value, 19f).apply {
+        gravity = Gravity.CENTER
+        setTypeface(null, android.graphics.Typeface.BOLD)
+        setPadding(dp(26), 0, dp(26), 0)
+        isFocusable = true
+        isClickable = true
+        background = StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_focused), pillBackground(true, false))
+            addState(intArrayOf(), GradientDrawable().apply { cornerRadius = dp(999).toFloat(); setColor(0x00000000) })
+        }
+        setOnFocusChangeListener { view, focused ->
+            (view as TextView).setTextColor(if (focused) Color.BLACK else Color.WHITE)
+            view.animate().scaleX(if (focused) 1.06f else 1f).scaleY(if (focused) 1.06f else 1f)
+                .setDuration(160).start()
+        }
+        setOnClickListener { click() }
     }
 
     private fun livePill(click: () -> Unit): View {
