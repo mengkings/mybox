@@ -803,6 +803,7 @@ struct MineView: View {
     @State private var showTMDBSettings = false
     @State private var showEngineLog = false
     @State private var showConfigCenter = false
+    @State private var showLive = false
     @State private var versionTapCount = 0
     @State private var lastVersionTap: Date?
 
@@ -871,8 +872,23 @@ struct MineView: View {
                             .padding(.horizontal, 16).padding(.vertical, 10)
                     }
 
-                    sectionTitle("首页")
+                    sectionTitle("直播")
                     card {
+                        Button { showLive = true } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "tv.fill")
+                                    .font(.title3).foregroundColor(.miraBlue)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("看直播").font(.body.weight(.medium)).foregroundColor(.black)
+                                    Text("央视 · 卫视 · 体育 · 地方频道")
+                                        .font(.caption).foregroundColor(.gray)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.subheadline.weight(.semibold)).foregroundColor(.gray)
+                            }.padding(16)
+                        }.buttonStyle(.plain)
+                        Divider().padding(.leading, 16)
                         VStack(alignment: .leading, spacing: 10) {
                             TextField("https://…/live.txt 或 .m3u（留空用视频源自带）", text: $liveInput)
                                 .autocapitalization(.none).keyboardType(.URL)
@@ -1062,6 +1078,9 @@ struct MineView: View {
             }
             .sheet(isPresented: $showConfigCenter) {
                 ConfigCenterView()
+            }
+            .sheet(isPresented: $showLive) {
+                LiveView()
             }
             .onAppear { liveInput = store.liveURL }
         }
