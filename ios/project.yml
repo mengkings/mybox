@@ -79,6 +79,7 @@ targets:
     sources:
       - path: MyBox
         excludes:
+          - "Info.plist"
           - "Assets.xcassets"
           - "Assets.xcassets/**"
       - path: MyBoxTVAssets.xcassets
